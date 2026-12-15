@@ -323,6 +323,36 @@ void DoCheat(const CTString &strCommand, const CTString &strVar)
   CPrintF("%s: %s\n", (const char *) strCommand, bNew?"ON":"OFF");
 }
 
+// Mental Mod: simple console words (work with or without "/")
+//   mental     -> Mental mode on/off
+//   zoom 40    -> camera distance
+//   angle 90   -> camera angle (90 = straight down)
+static BOOL MentalCommand(const CTString &strLine)
+{
+  CTString str = strLine;
+  str.RemovePrefix("/");
+  str.TrimSpacesLeft();
+  str.TrimSpacesRight();
+  const char *pch = (const char *) str;
+
+  if (stricmp(pch, "mental")==0) {
+    _pShell->SetINDEX("mm_mental", !_pShell->GetINDEX("mm_mental"));
+    CPrintF("Mental mode: %s\n", _pShell->GetINDEX("mm_mental") ? "ON" : "OFF");
+    return TRUE;
+  }
+  if (strnicmp(pch, "zoom", 4)==0 && (pch[4]==' ' || pch[4]==0)) {
+    if (pch[4]==' ') { _pShell->SetFLOAT("mm_zoom", (FLOAT) atof(pch+5)); }
+    CPrintF("zoom: %g\n", _pShell->GetFLOAT("mm_zoom"));
+    return TRUE;
+  }
+  if (strnicmp(pch, "angle", 5)==0 && (pch[5]==' ' || pch[5]==0)) {
+    if (pch[5]==' ') { _pShell->SetFLOAT("mm_angle", (FLOAT) atof(pch+6)); }
+    CPrintF("angle: %g\n", _pShell->GetFLOAT("mm_angle"));
+    return TRUE;
+  }
+  return FALSE;
+}
+
 static void Key_Return(void)
 {
   // ignore keydown return (keyup will be handled) - because of key bind to return
@@ -347,7 +377,9 @@ static void Key_Return(void)
 
   // check for cheats
   #define CHEAT_PREFIX "please"
-  if (strEditingLine.HasPrefix(CHEAT_PREFIX) || strEditingLine.HasPrefix("/" CHEAT_PREFIX)) {
+  if (MentalCommand(strEditingLine)) {
+    // Mental Mod command handled
+  } else if (strEditingLine.HasPrefix(CHEAT_PREFIX) || strEditingLine.HasPrefix("/" CHEAT_PREFIX)) {
     strEditingLine.RemovePrefix(CHEAT_PREFIX);
     strEditingLine.RemovePrefix("/ " CHEAT_PREFIX );
     strEditingLine.TrimSpacesLeft();
