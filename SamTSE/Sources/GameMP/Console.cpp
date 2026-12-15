@@ -327,6 +327,7 @@ void DoCheat(const CTString &strCommand, const CTString &strVar)
 //   mental     -> Mental mode on/off
 //   zoom 40    -> camera distance
 //   angle 90   -> camera angle (90 = straight down)
+//   restart    -> play the survival round again
 static BOOL MentalCommand(const CTString &strLine)
 {
   CTString str = strLine;
@@ -335,6 +336,11 @@ static BOOL MentalCommand(const CTString &strLine)
   str.TrimSpacesRight();
   const char *pch = (const char *) str;
 
+  if (stricmp(pch, "restart")==0) {
+    _pShell->SetINDEX("mm_restart", 1);
+    CPrintF("Mental mode: restarting the round\n");
+    return TRUE;
+  }
   if (stricmp(pch, "mental")==0) {
     _pShell->SetINDEX("mm_mental", !_pShell->GetINDEX("mm_mental"));
     CPrintF("Mental mode: %s\n", _pShell->GetINDEX("mm_mental") ? "ON" : "OFF");

@@ -426,6 +426,8 @@ static INDEX _bMentalWasOn = FALSE;          // to give the start budget when Me
 FLOAT mm_fSurvivalTime = 300.0f;             // console: mm_survivaltime
 static FLOAT _tmMentalRoundStart = 0.0f;
 static INDEX _iMentalResult = 0;             // 0 = playing, 1 = Mental won, 2 = Sam won
+INDEX mm_iRestart = 0;                       // console word "restart" sets this
+static CPlacement3D _plMentalSamStart;       // where Sam started, used again on restart
 static FLOAT _tmMentalNoMoney = -100.0f;     // when a spawn failed for lack of budget (for the red message)
 #define MM_ENEMY_COUNT INDEX(sizeof(_ameMentalEnemies)/sizeof(_ameMentalEnemies[0]))
 
@@ -913,6 +915,7 @@ void CPlayer_OnInitClass(void)
   _pShell->DeclareSymbol("persistent user FLOAT mm_budgetrate;", (void *) &mm_fBudgetRate);
   _pShell->DeclareSymbol("persistent user FLOAT mm_budgetmax;", (void *) &mm_fBudgetMax);
   _pShell->DeclareSymbol("persistent user FLOAT mm_survivaltime;", (void *) &mm_fSurvivalTime);
+  _pShell->DeclareSymbol("user INDEX mm_restart;", (void *) &mm_iRestart);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -3930,10 +3933,17 @@ functions:
       BOOL bMentalNow = mm_bMental && MentalAllowed();
       if (bMentalNow && !_bMentalWasOn) {
         mm_fBudget = mm_fBudgetStart;
-        MentalStartRound();
+        MentalStartRound(FALSE);
       }
       if (!bMentalNow && _bMentalWasOn) {
         MentalEndRound();
+      }
+      // play again
+      if (mm_iRestart) {
+        mm_iRestart = 0;
+        if (bMentalNow && _bMentalWasOn) {
+          MentalRestart();
+        }
       }
       if (bMentalNow && _iMentalResult==0) {
         mm_fBudget = Clamp(mm_fBudget + mm_fBudgetRate*_pTimer->TickQuantum, 0.0f, mm_fBudgetMax);
@@ -4752,6 +4762,10 @@ functions:
       if ((ulNewButtons&PLACT_FIRE) && !IsPredictor()) {
         MentalSpawnEnemy();
       }
+      // right click after the round is over: play again
+      if (_iMentalResult!=0 && (ulNewButtons&PLACT_USE) && !IsPredictor()) {
+        mm_iRestart = 1;
+      }
       // none of these buttons do their normal job in Mental mode
       ulNewButtons      &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV|PLACT_WEAPON_FLIP|PLACT_FIRE|PLACT_SELECT_WEAPON_MASK);
       ulReleasedButtons &= ~PLACT_FIRE;
@@ -5127,19 +5141,43 @@ functions:
   }
 
   // Mental Mod: start a survival round - Sam appears where you are
-  void MentalStartRound(void)
+  // (or, when playing again, where he appeared the first time)
+  void MentalStartRound(BOOL bRestart)
   {
     MentalEndRound();
-    CPlacement3D plSam = GetPlacement();
-    plSam.pl_OrientationAngle = ANGLE3D(plSam.pl_OrientationAngle(1), 0, 0);
-    m_penMentalSam = CreateEntity(plSam, CLASS_MM_SAM);
+    if (!bRestart) {
+      _plMentalSamStart = GetPlacement();
+      _plMentalSamStart.pl_OrientationAngle = ANGLE3D(_plMentalSamStart.pl_OrientationAngle(1), 0, 0);
+    }
+    m_penMentalSam = CreateEntity(_plMentalSamStart, CLASS_MM_SAM);
     m_penMentalSam->Initialize();
     // Mental floats above Sam, so they don't bump into each other
-    CPlacement3D plMental = GetPlacement();
+    CPlacement3D plMental = _plMentalSamStart;
     plMental.pl_PositionVector += FLOAT3D(0.0f, 4.0f, 0.0f);
     Teleport(plMental, FALSE);
     _tmMentalRoundStart = _pTimer->CurrentTick();
     _iMentalResult = 0;
+  }
+
+  // Mental Mod: play again - clear the monsters, new Sam, new timer, new budget
+  void MentalRestart(void)
+  {
+    MentalEndRound();
+    // kill all living monsters (not the level's templates, spawners need them)
+    {FOREACHINDYNAMICCONTAINER(GetWorld()->wo_cenEntities, CEntity, iten) {
+      CEntity *pen = iten;
+      if (IsDerivedFromClass(pen, "Enemy Base") && !IsOfClass(pen, "Devil")
+       && (pen->GetFlags()&ENF_ALIVE) && !(pen->GetFlags()&ENF_DELETED)) {
+        CEnemyBase *penEnemy = (CEnemyBase *)pen;
+        if (penEnemy->m_bTemplate) {
+          continue;
+        }
+        InflictDirectDamage(pen, this, DMT_BULLET, penEnemy->GetHealth()+1,
+          pen->GetPlacement().pl_PositionVector, FLOAT3D(0,1,0));
+      }
+    }}
+    mm_fBudget = mm_fBudgetStart;
+    MentalStartRound(TRUE);
   }
 
   // Mental Mod: end the round - remove Sam
@@ -5337,14 +5375,14 @@ functions:
         pdp->PutTextC("SAM SURVIVED!", pixW/2, pixH/2-PIX(40*fScale), C_YELLOW|CT_OPAQUE);
       }
       pdp->SetTextScaling(fScale);
-      pdp->PutTextC("type  mental  twice to play again", pixW/2, pixH/2, C_WHITE|CT_OPAQUE);
+      pdp->PutTextC("RIGHT CLICK to play again", pixW/2, pixH/2, C_WHITE|CT_OPAQUE);
     }
 
     // short red message after trying to spawn without enough budget
     if (_pTimer->CurrentTick()-_tmMentalNoMoney < 1.5f) {
       pdp->PutTextC("NOT ENOUGH BUDGET", pixW/2, pixH/3, C_RED|CT_OPAQUE);
     }
-    CTString strHelp = "MENTAL MODE   1-8: enemy (press again for more)   Left click: spawn   Wheel: zoom   Middle button: rotate";
+    CTString strHelp = "MENTAL MODE   1-8: enemy (press again for more)   Left click: spawn   Wheel: zoom   Middle button: rotate   Console 'restart': play again";
     pdp->PutText(strHelp, PIX(10*fScale), pixH-PIX(24*fScale), C_GREEN|CT_OPAQUE);
   }
 

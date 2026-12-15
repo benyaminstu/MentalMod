@@ -23,6 +23,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "Models/Weapons/DoubleShotgun/DoubleShotgunItem.h"
 #include "Models/Weapons/MiniGun/MiniGunItem.h"
 #include "Models/Weapons/RocketLauncher/RocketLauncherItem.h"
+#include "Models/Weapons/TommyGun/TommyGunItem.h"
+#include "Models/Weapons/GrenadeLauncher/GrenadeLauncherItem.h"
+#include "Models/Weapons/Laser/LaserItem.h"
 #include "EntitiesMP/Bullet.h"
 %}
 
@@ -35,6 +38,9 @@ enum MentalSamWeapon {
   1 MSW_SHOTGUN        "Double shotgun",
   2 MSW_MINIGUN        "Minigun",
   3 MSW_ROCKETLAUNCHER "Rocket launcher",
+  4 MSW_TOMMYGUN       "Tommygun",
+  5 MSW_GRENADELAUNCHER "Grenade launcher",
+  6 MSW_LASER          "Laser",
 };
 
 %{
@@ -42,6 +48,25 @@ enum MentalSamWeapon {
 FLOAT mm_fSamHealth = 300.0f;   // mm_samhealth
 FLOAT mm_fSamRegen  = 2.0f;     // mm_samregen  (health per second)
 FLOAT mm_fSamDamage = 1.0f;     // mm_samdamage (multiplier for Sam's weapons)
+FLOAT mm_fSamAccuracy = 4.0f;   // mm_samaccuracy (aiming error in degrees, bigger = misses more)
+FLOAT mm_fSamTurnSpeed = 300.0f; // mm_samturn (how fast Sam can turn, degrees per second)
+
+// how Sam likes each weapon: usable distance and how much he likes it
+// (weapon table idea from Dreamy Cecil's bot mod)
+struct SamWeaponInfo {
+  FLOAT swi_fMinDist;
+  FLOAT swi_fMaxDist;
+  FLOAT swi_fLike;
+};
+static const SamWeaponInfo _aswiSamWeapons[7] = {
+  {  0.0f,   0.0f, 0.0f },   // none
+  {  0.0f,  10.0f, 4.0f },   // double shotgun
+  {  6.0f,  60.0f, 3.0f },   // minigun
+  { 15.0f, 100.0f, 2.0f },   // rocket launcher
+  {  4.0f,  50.0f, 1.5f },   // tommygun
+  { 10.0f,  35.0f, 1.0f },   // grenade launcher (only against walking enemies)
+  {  8.0f,  80.0f, 2.0f },   // laser
+};
 
 // info structure
 static EntityInfo eiMentalSam = {
@@ -64,6 +89,8 @@ void CMentalSam_OnInitClass(void)
   _pShell->DeclareSymbol("persistent user FLOAT mm_samhealth;", (void *) &mm_fSamHealth);
   _pShell->DeclareSymbol("persistent user FLOAT mm_samregen;",  (void *) &mm_fSamRegen);
   _pShell->DeclareSymbol("persistent user FLOAT mm_samdamage;", (void *) &mm_fSamDamage);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_samaccuracy;", (void *) &mm_fSamAccuracy);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_samturn;", (void *) &mm_fSamTurnSpeed);
 }
 %}
 
@@ -82,6 +109,11 @@ properties:
   6 FLOAT m_tmChangeSide = 0.0f,  // when to pick a new strafing direction
   7 FLOAT3D m_vLastPos = FLOAT3D(0,0,0), // for noticing that Sam is stuck
   8 FLOAT m_tmLastPosCheck = 0.0f,
+  9 FLOAT m_tmWeaponSince = 0.0f,    // when Sam took out the current weapon
+ 11 FLOAT m_tmWeaponKeep = 5.0f,     // how long he wants to keep using it
+ 12 ANGLE3D m_aAimError = ANGLE3D(0,0,0), // how far off his aim currently is
+ 13 FLOAT m_tmAimError = 0.0f,       // when to pick a new aiming error
+ 14 INDEX m_ctBursts = 0,            // bursts fired since the last short pause
  10 CSoundObject m_soWeapon,
 
 components:
@@ -113,12 +145,32 @@ components:
  35 model   MODEL_RL_ROCKET       "Models\\Weapons\\RocketLauncher\\Projectile\\Rocket.mdl",
  36 texture TEXTURE_RL_ROCKET     "Models\\Weapons\\RocketLauncher\\Projectile\\Rocket.tex",
 
+ 40 model   MODEL_TOMMYGUN        "Models\\Weapons\\TommyGun\\TommyGunItem.mdl",
+ 41 model   MODEL_TG_BODY         "Models\\Weapons\\TommyGun\\Body.mdl",
+ 42 model   MODEL_TG_SLIDER       "Models\\Weapons\\TommyGun\\Slider.mdl",
+ 43 texture TEXTURE_TG_BODY       "Models\\Weapons\\TommyGun\\Body.tex",
+
+ 60 model   MODEL_GRENADELAUNCHER "Models\\Weapons\\GrenadeLauncher\\GrenadeLauncherItem.mdl",
+ 61 model   MODEL_GL_BODY         "Models\\Weapons\\GrenadeLauncher\\Body.mdl",
+ 62 model   MODEL_GL_MOVINGPART   "Models\\Weapons\\GrenadeLauncher\\MovingPipe.mdl",
+ 63 texture TEXTURE_GL_BODY       "Models\\Weapons\\GrenadeLauncher\\Body.tex",
+ 64 texture TEXTURE_GL_MOVINGPART "Models\\Weapons\\GrenadeLauncher\\MovingPipe.tex",
+
+ 70 model   MODEL_LASER           "Models\\Weapons\\Laser\\LaserItem.mdl",
+ 71 model   MODEL_LS_BODY         "Models\\Weapons\\Laser\\Body.mdl",
+ 72 model   MODEL_LS_BARREL       "Models\\Weapons\\Laser\\Barrel.mdl",
+ 73 texture TEXTURE_LS_BODY       "Models\\Weapons\\Laser\\Body.tex",
+ 74 texture TEXTURE_LS_BARREL     "Models\\Weapons\\Laser\\Barrel.tex",
+
 // sounds
  50 sound   SOUND_DS_FIRE         "Models\\Weapons\\DoubleShotgun\\Sounds\\Fire.wav",
  51 sound   SOUND_MG_FIRE         "Models\\Weapons\\MiniGun\\Sounds\\Fire.wav",
  52 sound   SOUND_RL_FIRE         "Models\\Weapons\\RocketLauncher\\Sounds\\_Fire.wav",
  53 sound   SOUND_WOUND           "Sounds\\Player\\WoundStrong.wav",
  54 sound   SOUND_DEATH           "Sounds\\Player\\Death.wav",
+ 55 sound   SOUND_TG_FIRE         "Models\\Weapons\\TommyGun\\Sounds\\_Fire.wav",
+ 56 sound   SOUND_GL_FIRE         "Models\\Weapons\\GrenadeLauncher\\Sounds\\_Fire.wav",
+ 57 sound   SOUND_LS_FIRE         "Models\\Weapons\\Laser\\Sounds\\_Fire.wav",
 
 functions:
 
@@ -138,6 +190,20 @@ functions:
   void Precache(void) {
     CEnemyBase::Precache();
     PrecacheClass(CLASS_PROJECTILE, PRT_ROCKET);
+    PrecacheClass(CLASS_PROJECTILE, PRT_GRENADE);
+    PrecacheClass(CLASS_PROJECTILE, PRT_LASER_RAY);
+    PrecacheModel(MODEL_TOMMYGUN);
+    PrecacheModel(MODEL_TG_BODY);
+    PrecacheModel(MODEL_TG_SLIDER);
+    PrecacheModel(MODEL_GRENADELAUNCHER);
+    PrecacheModel(MODEL_GL_BODY);
+    PrecacheModel(MODEL_GL_MOVINGPART);
+    PrecacheModel(MODEL_LASER);
+    PrecacheModel(MODEL_LS_BODY);
+    PrecacheModel(MODEL_LS_BARREL);
+    PrecacheSound(SOUND_TG_FIRE);
+    PrecacheSound(SOUND_GL_FIRE);
+    PrecacheSound(SOUND_LS_FIRE);
     PrecacheClass(CLASS_BULLET);
     PrecacheModel(MODEL_DOUBLESHOTGUN);
     PrecacheModel(MODEL_DS_HANDLE);
@@ -219,6 +285,9 @@ functions:
     pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_DOUBLE_SHOTGUN);
     pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_MINIGUN);
     pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_ROCKET_LAUNCHER);
+    pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_TOMMYGUN);
+    pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_GRENADE_LAUNCHER);
+    pmoBody->RemoveAttachmentModel(BODY_ATTACHMENT_LASER);
 
     CModelObject *pmo = NULL;
     if (iWeapon==MSW_SHOTGUN) {
@@ -242,6 +311,24 @@ functions:
       SamAttach(pmo, ROCKETLAUNCHERITEM_ATTACHMENT_ROCKET3,      MODEL_RL_ROCKET,       TEXTURE_RL_ROCKET);
       SamAttach(pmo, ROCKETLAUNCHERITEM_ATTACHMENT_ROCKET4,      MODEL_RL_ROCKET,       TEXTURE_RL_ROCKET);
       SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
+    } else if (iWeapon==MSW_TOMMYGUN) {
+      pmo = SamAttach(pmoBody, BODY_ATTACHMENT_TOMMYGUN, MODEL_TOMMYGUN, TEXTURE_TG_BODY);
+      SamAttach(pmo, TOMMYGUNITEM_ATTACHMENT_BODY,   MODEL_TG_BODY,   TEXTURE_TG_BODY);
+      SamAttach(pmo, TOMMYGUNITEM_ATTACHMENT_SLIDER, MODEL_TG_SLIDER, TEXTURE_TG_BODY);
+      SamBodyAnim(BODY_ANIM_SHOTGUN_STAND, AOF_LOOPING);
+    } else if (iWeapon==MSW_GRENADELAUNCHER) {
+      pmo = SamAttach(pmoBody, BODY_ATTACHMENT_GRENADE_LAUNCHER, MODEL_GRENADELAUNCHER, TEXTURE_GL_BODY);
+      SamAttach(pmo, GRENADELAUNCHERITEM_ATTACHMENT_BODY,        MODEL_GL_BODY,       TEXTURE_GL_BODY);
+      SamAttach(pmo, GRENADELAUNCHERITEM_ATTACHMENT_MOVING_PART, MODEL_GL_MOVINGPART, TEXTURE_GL_MOVINGPART);
+      SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
+    } else if (iWeapon==MSW_LASER) {
+      pmo = SamAttach(pmoBody, BODY_ATTACHMENT_LASER, MODEL_LASER, TEXTURE_LS_BODY);
+      SamAttach(pmo, LASERITEM_ATTACHMENT_BODY,      MODEL_LS_BODY,   TEXTURE_LS_BODY);
+      SamAttach(pmo, LASERITEM_ATTACHMENT_LEFTUP,    MODEL_LS_BARREL, TEXTURE_LS_BARREL);
+      SamAttach(pmo, LASERITEM_ATTACHMENT_LEFTDOWN,  MODEL_LS_BARREL, TEXTURE_LS_BARREL);
+      SamAttach(pmo, LASERITEM_ATTACHMENT_RIGHTUP,   MODEL_LS_BARREL, TEXTURE_LS_BARREL);
+      SamAttach(pmo, LASERITEM_ATTACHMENT_RIGHTDOWN, MODEL_LS_BARREL, TEXTURE_LS_BARREL);
+      SamBodyAnim(BODY_ANIM_SHOTGUN_STAND, AOF_LOOPING);
     }
     m_iSamWeapon = (MentalSamWeapon) iWeapon;
   }
@@ -300,7 +387,8 @@ functions:
     vDir.SafeNormalize();
     ANGLE aHeading = NormalizeAngle(GetRelativeHeading(vDir));
     tmUpdate = ClampDn(tmUpdate, _pTimer->TickQuantum);
-    SetDesiredRotation(ANGLE3D(Clamp(aHeading/tmUpdate, -720.0f, 720.0f), 0, 0));
+    const FLOAT fTurn = ClampDn(mm_fSamTurnSpeed, 30.0f);
+    SetDesiredRotation(ANGLE3D(Clamp(aHeading/tmUpdate, -fTurn, fTurn), 0, 0));
     if (Abs(aHeading)>1.0f) {
       ulFlags |= MF_ROTATEH;
     }
@@ -360,22 +448,80 @@ functions:
     return 0.1f;
   }
 
-  // fire bullets at the target, like the player's guns do
+  // ---------- aiming like a person, not an aimbot ----------
+
+  // which way is the target, relative to where Sam is facing (degrees, 0 = straight ahead)
+  ANGLE SamAngleToEnemy(void)
+  {
+    if (m_penEnemy==NULL) {
+      return 180.0f;
+    }
+    FLOAT3D vDir = m_penEnemy->GetPlacement().pl_PositionVector-GetPlacement().pl_PositionVector;
+    vDir.SafeNormalize();
+    return NormalizeAngle(GetRelativeHeading(vDir));
+  }
+
+  // is Sam facing the target well enough to shoot?
+  BOOL SamCanShoot(void)
+  {
+    return IsValidForEnemy(m_penEnemy) && Abs(SamAngleToEnemy())<25.0f;
+  }
+
+  // the point Sam is trying to hit
+  FLOAT3D SamTargetPoint(void)
+  {
+    FLOAT3D vTarget;
+    EntityInfo *pei = (EntityInfo*) (m_penEnemy->GetEntityInfo());
+    if (pei!=NULL) {
+      GetEntityInfoPosition(m_penEnemy, pei->vTargetCenter, vTarget);
+    } else {
+      vTarget = m_penEnemy->GetPlacement().pl_PositionVector;
+    }
+    return vTarget;
+  }
+
+  // the direction Sam's gun points to: where his body faces (he may still be turning),
+  // tilted up/down towards the target, plus a small human aiming error
+  ANGLE3D SamAimAngles(const FLOAT3D &vGun, const FLOAT3D &vTarget)
+  {
+    const FLOAT tmNow = _pTimer->CurrentTick();
+    // pick a new aiming error now and then; moving targets are harder to hit
+    if (tmNow>=m_tmAimError) {
+      FLOAT fError = ClampDn(mm_fSamAccuracy, 0.0f);
+      if (m_penEnemy!=NULL && (m_penEnemy->GetPhysicsFlags()&EPF_MOVABLE)) {
+        FLOAT fSpeed = ((CMovableEntity&)*m_penEnemy).en_vCurrentTranslationAbsolute.Length();
+        fError *= 1.0f + fSpeed/10.0f;
+      }
+      m_aAimError = ANGLE3D((FRnd()-0.5f)*2.0f*fError, (FRnd()-0.5f)*2.0f*fError, 0.0f);
+      m_tmAimError = tmNow + 0.3f + FRnd()*0.4f;
+    }
+    ANGLE3D aToTarget;
+    DirectionVectorToAngles((vTarget-vGun).SafeNormalize(), aToTarget);
+    return ANGLE3D(GetPlacement().pl_OrientationAngle(1) + m_aAimError(1),
+                   aToTarget(2) + m_aAimError(2), 0.0f);
+  }
+
+  FLOAT3D SamGunPos(void)
+  {
+    return GetPlacement().pl_PositionVector + SAM_FIREPOS*GetRotationMatrix();
+  }
+
+  // fire bullets where the gun points, like the player's guns do
   void SamFireBullets(INDEX ctBullets, FLOAT fDamage, FLOAT fJitter)
   {
     if (m_penEnemy==NULL) {
       return;
     }
     const FLOAT fRange = 300.0f;
-    FLOAT3D vGun = GetPlacement().pl_PositionVector + SAM_FIREPOS*GetRotationMatrix();
-    CPlacement3D plBullet(vGun, GetPlacement().pl_OrientationAngle);
+    FLOAT3D vGun = SamGunPos();
+    CPlacement3D plBullet(vGun, SamAimAngles(vGun, SamTargetPoint()));
     CEntityPointer penBullet = CreateEntity(plBullet, CLASS_BULLET);
     EBulletInit eInit;
     eInit.penOwner = this;
     eInit.fDamage = fDamage*mm_fSamDamage;
     penBullet->Initialize(eInit);
     for (INDEX i=0; i<ctBullets; i++) {
-      ((CBullet&)*penBullet).CalcTarget(m_penEnemy, fRange);
+      ((CBullet&)*penBullet).CalcTarget(fRange);
       ((CBullet&)*penBullet).CalcJitterTarget(fJitter*fRange);
       ((CBullet&)*penBullet).m_fBulletSize = 0.1f;
       ((CBullet&)*penBullet).LaunchBullet(i<2, FALSE, TRUE);
@@ -383,21 +529,127 @@ functions:
     ((CBullet&)*penBullet).DestroyBullet();
   }
 
-  // shoot a rocket where the target will be (leading moving targets, like a good player)
+  // launch a projectile (rocket, grenade, laser) where the gun points
+  void SamLaunch(enum ProjectileType prt, const ANGLE3D &aDirection, FLOAT fSpeed)
+  {
+    CPlacement3D plProjectile(SamGunPos(), aDirection);
+    CEntityPointer penProjectile = CreateEntity(plProjectile, CLASS_PROJECTILE);
+    ELaunchProjectile eLaunch;
+    eLaunch.penLauncher = this;
+    eLaunch.prtType = prt;
+    eLaunch.fSpeed = fSpeed;
+    penProjectile->Initialize(eLaunch);
+  }
+
+  // rockets go where the target will be (leading moving targets, like a good player)
   void SamShootRocket(void)
   {
     if (m_penEnemy==NULL) {
       return;
     }
-    FLOAT3D vGun = GetPlacement().pl_PositionVector + SAM_FIREPOS*GetRotationMatrix();
-    FLOAT3D vEnemyPos = m_penEnemy->GetPlacement().pl_PositionVector;
+    FLOAT3D vGun = SamGunPos();
     FLOAT3D vEnemySpeed = FLOAT3D(0.0f, 0.0f, 0.0f);
     if (m_penEnemy->GetPhysicsFlags()&EPF_MOVABLE) {
       vEnemySpeed = ((CMovableEntity&)*m_penEnemy).en_vCurrentTranslationAbsolute;
     }
-    FLOAT3D vPredicted = CalculatePredictedPosition(vGun, vEnemyPos, 30.0f, vEnemySpeed,
+    FLOAT3D vPredicted = CalculatePredictedPosition(vGun, SamTargetPoint(), 30.0f, vEnemySpeed,
       GetPlacement().pl_PositionVector(2));
-    ShootPredictedProjectile(PRT_ROCKET, vPredicted, SAM_FIREPOS, ANGLE3D(0, 0, 0));
+    SamLaunch(PRT_ROCKET, SamAimAngles(vGun, vPredicted), 0.0f);
+  }
+
+  // grenades fly in an arc: aim higher the further the target is
+  void SamShootGrenade(void)
+  {
+    if (m_penEnemy==NULL) {
+      return;
+    }
+    FLOAT3D vGun = SamGunPos();
+    FLOAT fDist = CalcDist(m_penEnemy);
+    ANGLE3D aAim = SamAimAngles(vGun, SamTargetPoint());
+    aAim(2) += Clamp(fDist*0.6f, 5.0f, 30.0f);
+    SamLaunch(PRT_GRENADE, aAim, Clamp(fDist*0.9f+8.0f, 15.0f, 40.0f));
+  }
+
+  void SamShootLaser(void)
+  {
+    if (m_penEnemy==NULL) {
+      return;
+    }
+    FLOAT3D vGun = SamGunPos();
+    SamLaunch(PRT_LASER_RAY, SamAimAngles(vGun, SamTargetPoint()), 0.0f);
+  }
+
+  // close attack check: only look left/right, not up/down, so Sam also shoots
+  // flying enemies that are close above him (they were "invisible" to him before)
+  BOOL CanHitEnemy(CEntity *penTarget, FLOAT fCosAngle)
+  {
+    if (IsInPlaneFrustum(penTarget, fCosAngle)) {
+      return IsVisibleCheckAll(penTarget);
+    }
+    return FALSE;
+  }
+
+  void SamDrawAnim(void)
+  {
+    if (m_iSamWeapon==MSW_SHOTGUN || m_iSamWeapon==MSW_TOMMYGUN || m_iSamWeapon==MSW_LASER) {
+      SamBodyAnim(BODY_ANIM_SHOTGUN_DRAW, 0);
+    } else {
+      SamBodyAnim(BODY_ANIM_MINIGUN_DRAW, 0);
+    }
+  }
+
+  // ---------- choosing weapons like a player ----------
+
+  // can this weapon be used against the current target at this distance?
+  BOOL SamWeaponFits(INDEX iWeapon, FLOAT fDist)
+  {
+    if (iWeapon<=MSW_NONE || iWeapon>MSW_LASER) {
+      return FALSE;
+    }
+    const SamWeaponInfo &swi = _aswiSamWeapons[iWeapon];
+    if (fDist<swi.swi_fMinDist || fDist>swi.swi_fMaxDist) {
+      return FALSE;
+    }
+    // grenades are useless against flying enemies
+    if (iWeapon==MSW_GRENADELAUNCHER && m_penEnemy!=NULL
+     && !(m_penEnemy->GetPhysicsFlags()&EPF_TRANSLATEDBYGRAVITY)) {
+      return FALSE;
+    }
+    return TRUE;
+  }
+
+  // keep the current weapon for a while if it still fits, otherwise pick one by liking
+  INDEX SamChooseWeapon(FLOAT fDist)
+  {
+    const FLOAT tmNow = _pTimer->CurrentTick();
+    // something right in your face: shotgun, every player does that
+    if (fDist<5.0f) {
+      return MSW_SHOTGUN;
+    }
+    if (SamWeaponFits(m_iSamWeapon, fDist) && tmNow<m_tmWeaponSince+m_tmWeaponKeep) {
+      return m_iSamWeapon;
+    }
+    // weighted random choice among the weapons that fit
+    FLOAT fTotal = 0.0f;
+    INDEX iWeapon;
+    for (iWeapon=MSW_SHOTGUN; iWeapon<=MSW_LASER; iWeapon++) {
+      if (SamWeaponFits(iWeapon, fDist)) {
+        fTotal += _aswiSamWeapons[iWeapon].swi_fLike;
+      }
+    }
+    if (fTotal<=0.0f) {
+      return MSW_MINIGUN;
+    }
+    FLOAT fPick = FRnd()*fTotal;
+    for (iWeapon=MSW_SHOTGUN; iWeapon<=MSW_LASER; iWeapon++) {
+      if (SamWeaponFits(iWeapon, fDist)) {
+        fPick -= _aswiSamWeapons[iWeapon].swi_fLike;
+        if (fPick<=0.0f) {
+          return iWeapon;
+        }
+      }
+    }
+    return MSW_MINIGUN;
   }
 
   // Sam never stops to play a "hurt" animation (that froze him when many enemies hit him)
@@ -479,45 +731,91 @@ procedures:
 /************************************************************
  *                A T T A C K   E N E M Y                   *
  ************************************************************/
-  // enemy is close: the monster code calls this "hit", Sam uses the shotgun
+  // enemy is close: the monster code calls this "hit", Sam fights the same way
   Hit(EVoid) : CEnemyBase::Hit {
-    autocall SamShotgun() EEnd;
+    autocall SamAttack() EEnd;
     return EReturn();
   };
 
-  // pick a weapon by distance, like a player would
   Fire(EVoid) : CEnemyBase::Fire {
-    if (m_penEnemy==NULL) {
-      return EReturn();
+    autocall SamAttack() EEnd;
+    return EReturn();
+  };
+
+  // one attack: maybe switch weapon, turn to the target, fire a burst
+  SamAttack(EVoid) {
+    if (!IsValidForEnemy(m_penEnemy)) {
+      return EEnd();
     }
     m_fSamDist = CalcDist(m_penEnemy);
-    if (m_fSamDist<12.0f) {
+
+    // switch weapons like a player: takes a moment
+    m_iShot = SamChooseWeapon(m_fSamDist);
+    if (m_iShot!=m_iSamWeapon) {
+      SamSetWeapon(m_iShot);
+      m_tmWeaponSince = _pTimer->CurrentTick();
+      m_tmWeaponKeep = 4.0f + FRnd()*5.0f;
+      SamDrawAnim();
+      m_iShot = 0;
+      while (m_iShot<6) {
+        SamCombatMovement(_pTimer->TickQuantum);
+        m_iShot++;
+        autowait(0.05f);
+      }
+    }
+
+    // turn towards the target first (up to half a second)
+    m_iShot = 0;
+    while (m_iShot<10 && IsValidForEnemy(m_penEnemy) && !SamCanShoot()) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      m_iShot++;
+      autowait(0.05f);
+    }
+    if (!SamCanShoot()) {
+      return EEnd();
+    }
+
+    if (m_iSamWeapon==MSW_SHOTGUN) {
       autocall SamShotgun() EEnd;
-      return EReturn();
     }
-    if (m_fSamDist<45.0f) {
+    if (m_iSamWeapon==MSW_MINIGUN) {
       autocall SamMinigun() EEnd;
-      return EReturn();
     }
-    autocall SamRockets() EEnd;
-    return EReturn();
+    if (m_iSamWeapon==MSW_ROCKETLAUNCHER) {
+      autocall SamRockets() EEnd;
+    }
+    if (m_iSamWeapon==MSW_TOMMYGUN) {
+      autocall SamTommygun() EEnd;
+    }
+    if (m_iSamWeapon==MSW_GRENADELAUNCHER) {
+      autocall SamGrenades() EEnd;
+    }
+    if (m_iSamWeapon==MSW_LASER) {
+      autocall SamLaser() EEnd;
+    }
+
+    // every few bursts a short breather, like a real player looking around
+    m_ctBursts++;
+    if (m_ctBursts>=3+IRnd()%3) {
+      m_ctBursts = 0;
+      m_iShot = 0;
+      while (m_iShot<6+IRnd()%6) {
+        SamCombatMovement(_pTimer->TickQuantum);
+        m_iShot++;
+        autowait(0.05f);
+      }
+    }
+    return EEnd();
   };
 
-  // close range: double shotgun, then step back
+  // double shotgun: one blast, then a second to reload
   SamShotgun(EVoid) {
-    if (m_iSamWeapon!=MSW_SHOTGUN) {
-      SamSetWeapon(MSW_SHOTGUN);
-      SamBodyAnim(BODY_ANIM_SHOTGUN_DRAW, 0);
-      autowait(0.25f);
-    }
     SamCombatMovement(_pTimer->TickQuantum);
     SamBodyAnim(BODY_ANIM_SHOTGUN_FIRELONG, 0);
     PlaySound(m_soWeapon, SOUND_DS_FIRE, SOF_3D);
-    SamFireBullets(14, 10.0f, 0.06f);
-
-    // keep moving while reloading
+    SamFireBullets(14, 7.0f, 0.08f);
     m_iShot = 0;
-    while (m_iShot<12 && IsValidForEnemy(m_penEnemy)) {
+    while (m_iShot<20 && IsValidForEnemy(m_penEnemy)) {
       SamCombatMovement(_pTimer->TickQuantum);
       m_iShot++;
       autowait(0.05f);
@@ -526,41 +824,47 @@ procedures:
     return EEnd();
   };
 
-  // middle range: minigun burst while strafing
+  // minigun: a burst while strafing
   SamMinigun(EVoid) {
-    if (m_iSamWeapon!=MSW_MINIGUN) {
-      SamSetWeapon(MSW_MINIGUN);
-      SamBodyAnim(BODY_ANIM_MINIGUN_DRAW, 0);
-      autowait(0.3f);
-    }
     SamBodyAnim(BODY_ANIM_MINIGUN_FIRELONG, AOF_LOOPING);
     PlaySound(m_soWeapon, SOUND_MG_FIRE, SOF_3D|SOF_LOOP);
-
     m_iShot = 0;
-    while (m_iShot<16 && IsValidForEnemy(m_penEnemy)) {
+    while (m_iShot<14+IRnd()%8 && IsValidForEnemy(m_penEnemy)) {
       SamCombatMovement(_pTimer->TickQuantum);
-      SamFireBullets(1, 10.0f, 0.015f);
+      if (SamCanShoot()) {
+        SamFireBullets(1, 10.0f, 0.02f);
+      }
       m_iShot++;
       autowait(0.05f);
     }
-
     m_soWeapon.Stop();
     SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
     return EEnd();
   };
 
-  // long range: rockets
-  SamRockets(EVoid) {
-    if (m_iSamWeapon!=MSW_ROCKETLAUNCHER) {
-      SamSetWeapon(MSW_ROCKETLAUNCHER);
-      SamBodyAnim(BODY_ANIM_MINIGUN_DRAW, 0);
-      autowait(0.3f);
+  // tommygun: slower, more accurate shots
+  SamTommygun(EVoid) {
+    m_iShot = 0;
+    while (m_iShot<16 && IsValidForEnemy(m_penEnemy)) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      if ((m_iShot%2)==0 && SamCanShoot()) {
+        SamBodyAnim(BODY_ANIM_SHOTGUN_FIRESHORT, 0);
+        PlaySound(m_soWeapon, SOUND_TG_FIRE, SOF_3D);
+        SamFireBullets(1, 10.0f, 0.01f);
+      }
+      m_iShot++;
+      autowait(0.05f);
     }
-    // two rockets, half a second apart, moving all the time
+    SamBodyAnim(BODY_ANIM_SHOTGUN_STAND, AOF_LOOPING);
+    return EEnd();
+  };
+
+  // rockets: two, half a second apart
+  SamRockets(EVoid) {
     m_iShot = 0;
     while (m_iShot<20 && IsValidForEnemy(m_penEnemy)) {
       SamCombatMovement(_pTimer->TickQuantum);
-      if (m_iShot==0 || m_iShot==10) {
+      if ((m_iShot==0 || m_iShot==10) && SamCanShoot()) {
         SamBodyAnim(BODY_ANIM_MINIGUN_FIRESHORT, 0);
         SamShootRocket();
         PlaySound(m_soWeapon, SOUND_RL_FIRE, SOF_3D);
@@ -569,6 +873,40 @@ procedures:
       autowait(0.05f);
     }
     SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
+    return EEnd();
+  };
+
+  // grenades: two lobbed grenades
+  SamGrenades(EVoid) {
+    m_iShot = 0;
+    while (m_iShot<24 && IsValidForEnemy(m_penEnemy)) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      if ((m_iShot==0 || m_iShot==12) && SamCanShoot()) {
+        SamBodyAnim(BODY_ANIM_MINIGUN_FIRESHORT, 0);
+        SamShootGrenade();
+        PlaySound(m_soWeapon, SOUND_GL_FIRE, SOF_3D);
+      }
+      m_iShot++;
+      autowait(0.05f);
+    }
+    SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
+    return EEnd();
+  };
+
+  // laser: a quick series of bolts
+  SamLaser(EVoid) {
+    m_iShot = 0;
+    while (m_iShot<16 && IsValidForEnemy(m_penEnemy)) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      if ((m_iShot%2)==0 && SamCanShoot()) {
+        SamBodyAnim(BODY_ANIM_SHOTGUN_FIRESHORT, 0);
+        SamShootLaser();
+        PlaySound(m_soWeapon, SOUND_LS_FIRE, SOF_3D);
+      }
+      m_iShot++;
+      autowait(0.05f);
+    }
+    SamBodyAnim(BODY_ANIM_SHOTGUN_STAND, AOF_LOOPING);
     return EEnd();
   };
 
@@ -607,8 +945,8 @@ procedures:
     m_fSenseRange = 40.0f;
     m_fViewAngle = 360.0f;
     m_tmGiveUp = 30.0f;
-    m_tmReflexMin = 0.0f;       // reacts instantly, no "surprised" pause
-    m_tmReflexMax = 0.0f;
+    m_tmReflexMin = 0.1f;       // a person needs a moment to react
+    m_tmReflexMax = 0.3f;
 
     // health
     m_fMaxHealth = ClampDn(mm_fSamHealth, 1.0f);
