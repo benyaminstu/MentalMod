@@ -36,6 +36,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "EntitiesMP/MessageHolder.h"
 #include "EntitiesMP/Camera.h"
 #include "EntitiesMP/WorldLink.h"
+// Mental Mod: enemies that Mental can spawn
+#include "EntitiesMP/Eyeman.h"
+#include "EntitiesMP/Boneman.h"
+#include "EntitiesMP/Headman.h"
+#include "EntitiesMP/Werebull.h"
+#include "EntitiesMP/Walker.h"
+#include "EntitiesMP/Scorpman.h"
 #include "EntitiesMP/HealthItem.h"
 #include "EntitiesMP/ArmorItem.h"
 #include "EntitiesMP/WeaponItem.h"
@@ -367,6 +374,17 @@ FLOAT mm_fCursorX = 0.0f;
 FLOAT mm_fCursorY = 0.0f;
 FLOAT mm_fCursorSpeed = 1.0f;   // console: mm_cursorspeed
 FLOAT mm_fScrollSpeed = 1.7f;   // console: mm_scrollspeed (moving the map with the screen edges)
+FLOAT mm_fMoveSpeed   = 5.0f;   // console: mm_movespeed (moving the map with the keyboard)
+INDEX mm_iEnemy       = 1;      // which enemy the left click spawns (keys 1-7)
+// the 3D ray under the cursor, updated every frame when drawing the cursor
+static FLOAT3D _vMentalRayOrigin = FLOAT3D(0,0,0);
+static FLOAT3D _vMentalRayDir    = FLOAT3D(0,0,-1);
+static BOOL    _bMentalRayValid  = FALSE;
+
+#define MM_ENEMY_COUNT 7
+static const char *_astrMentalEnemies[MM_ENEMY_COUNT+1] = {
+  "", "Gnaar", "Kleer", "Kamikaze", "Rocketeer", "Werebull", "Biomech", "Arachnoid",
+};
 static FLOAT _fMentalAspect = 4.0f/3.0f;  // screen width/height, updated when drawing   
 
 // interface control
@@ -826,6 +844,7 @@ void CPlayer_OnInitClass(void)
   // cheats
   _pShell->DeclareSymbol("persistent user FLOAT mm_cursorspeed;", (void *) &mm_fCursorSpeed);
   _pShell->DeclareSymbol("persistent user FLOAT mm_scrollspeed;", (void *) &mm_fScrollSpeed);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_movespeed;", (void *) &mm_fMoveSpeed);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -1342,6 +1361,14 @@ components:
 224 texture TEXTURE_FLESH_BURGER "Models\\Effects\\Debris\\Fruits\\CheeseBurger.tex",
 225 texture TEXTURE_FLESH_LOLLY  "Models\\Effects\\Debris\\Fruits\\LollyPop.tex",
 226 texture TEXTURE_FLESH_ORANGE "Models\\Effects\\Debris\\Fruits\\Orange.tex",
+
+// Mental Mod: enemies that Mental can spawn
+300 class   CLASS_MM_EYEMAN    "Classes\\Eyeman.ecl",
+301 class   CLASS_MM_BONEMAN   "Classes\\Boneman.ecl",
+302 class   CLASS_MM_HEADMAN   "Classes\\Headman.ecl",
+303 class   CLASS_MM_WEREBULL  "Classes\\Werebull.ecl",
+304 class   CLASS_MM_WALKER    "Classes\\Walker.ecl",
+305 class   CLASS_MM_SCORPMAN  "Classes\\Scorpman.ecl",
 
 
 functions:
@@ -4140,7 +4167,7 @@ functions:
     FLOAT3D vTranslation = paAction.pa_vTranslation;
     // Mental Mod: the commander moves faster than Sam
     if (mm_bMental && CheatsEnabled()) {
-      vTranslation *= 3.0f;
+      vTranslation *= Clamp(mm_fMoveSpeed, 1.0f, 20.0f);
       // move the map when the cursor touches a screen edge
       const FLOAT fEdge = 0.97f;
       const FLOAT fScroll = 3.0f*mm_fScrollSpeed;
@@ -4607,26 +4634,37 @@ functions:
   // Buttons actions
   void ButtonsActions( CPlayerAction &paAction)
   {
-    // if selecting a new weapon select it
-    if((ulNewButtons&PLACT_SELECT_WEAPON_MASK)!=0) {
-      ESelectWeapon eSelect;
-      eSelect.iWeapon = (ulNewButtons&PLACT_SELECT_WEAPON_MASK)>>PLACT_SELECT_WEAPON_SHIFT;
-      ((CPlayerWeapons&)*m_penWeapons).SendEvent(eSelect);
-    }
-
-    // Mental Mod: next/previous weapon (mouse wheel) zooms the camera instead
+    // Mental Mod: in Mental mode the buttons are commands, not weapons
     if (mm_bMental && CheatsEnabled()) {
+      // mouse wheel zooms the camera
       if (ulNewButtons&PLACT_WEAPON_NEXT) {
         mm_fOverheadDistance = Clamp(mm_fOverheadDistance+4.0f, 5.0f, 150.0f);
       }
       if (ulNewButtons&PLACT_WEAPON_PREV) {
         mm_fOverheadDistance = Clamp(mm_fOverheadDistance-4.0f, 5.0f, 150.0f);
       }
-      ulNewButtons &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV);
-      // Mental doesn't shoot (the mouse button will be used for commands later)
-      ulNewButtons      &= ~(PLACT_FIRE|PLACT_WEAPON_FLIP);
+      // number keys choose the enemy
+      if ((ulNewButtons&PLACT_SELECT_WEAPON_MASK)!=0) {
+        INDEX iChoice = (ulNewButtons&PLACT_SELECT_WEAPON_MASK)>>PLACT_SELECT_WEAPON_SHIFT;
+        if (iChoice>=1 && iChoice<=MM_ENEMY_COUNT) {
+          mm_iEnemy = iChoice;
+        }
+      }
+      // left click spawns the chosen enemy under the cursor
+      if ((ulNewButtons&PLACT_FIRE) && !IsPredictor()) {
+        MentalSpawnEnemy();
+      }
+      // none of these buttons do their normal job in Mental mode
+      ulNewButtons      &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV|PLACT_WEAPON_FLIP|PLACT_FIRE|PLACT_SELECT_WEAPON_MASK);
       ulReleasedButtons &= ~PLACT_FIRE;
       ulButtonsNow      &= ~PLACT_FIRE;
+    }
+
+    // if selecting a new weapon select it
+    if((ulNewButtons&PLACT_SELECT_WEAPON_MASK)!=0) {
+      ESelectWeapon eSelect;
+      eSelect.iWeapon = (ulNewButtons&PLACT_SELECT_WEAPON_MASK)>>PLACT_SELECT_WEAPON_SHIFT;
+      ((CPlayerWeapons&)*m_penWeapons).SendEvent(eSelect);
     }
 
     // next weapon zooms out when in sniping mode
@@ -4973,8 +5011,43 @@ functions:
   }
 
   // Draw player interface on screen.
+  // Mental Mod: spawn the chosen enemy where the cursor points
+  void MentalSpawnEnemy(void)
+  {
+    if (!_bMentalRayValid) { return; }
+    // find the ground under the cursor (only walls and floors, not models)
+    CCastRay crRay(this, _vMentalRayOrigin, _vMentalRayOrigin+_vMentalRayDir*2000.0f);
+    crRay.cr_ttHitModels = CCastRay::TT_NONE;
+    crRay.cr_bHitTranslucentPortals = FALSE;
+    GetWorld()->CastRay(crRay);
+    if (crRay.cr_penHit==NULL) { return; }
+
+    // a bit above the hit point, facing the same way as the camera
+    FLOAT3D vPos = crRay.cr_vHit + FLOAT3D(0.0f, 0.5f, 0.0f);
+    CPlacement3D plSpawn(vPos, ANGLE3D(GetPlacement().pl_OrientationAngle(1), 0, 0));
+
+    CEntity *pen = NULL;
+    switch (mm_iEnemy) {
+      case 1: { pen = CreateEntity(plSpawn, CLASS_MM_EYEMAN); } break;
+      case 2: { pen = CreateEntity(plSpawn, CLASS_MM_BONEMAN); } break;
+      case 3: {
+        pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
+        ((CHeadman&)*pen).m_hdtType = HDT_KAMIKAZE;
+      } break;
+      case 4: {
+        pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
+        ((CHeadman&)*pen).m_hdtType = HDT_ROCKETMAN;
+      } break;
+      case 5: { pen = CreateEntity(plSpawn, CLASS_MM_WEREBULL); } break;
+      case 6: { pen = CreateEntity(plSpawn, CLASS_MM_WALKER); } break;
+      case 7: { pen = CreateEntity(plSpawn, CLASS_MM_SCORPMAN); } break;
+      default: { return; }
+    }
+    pen->Initialize();
+  }
+
   // Mental Mod: draw a green arrow cursor at the free cursor position
-  void RenderMentalCursor(CDrawPort *pdp)
+  void RenderMentalCursor(CPerspectiveProjection3D &prProjection, CDrawPort *pdp, const CPlacement3D &plViewer)
   {
     const PIX pixW = pdp->GetWidth();
     const PIX pixH = pdp->GetHeight();
@@ -4983,12 +5056,34 @@ functions:
     const PIX pixX = PIX((mm_fCursorX+1.0f)*0.5f*(pixW-1));
     const PIX pixY = PIX((mm_fCursorY+1.0f)*0.5f*(pixH-1));
     const PIX pixSize = ClampDn(PIX(pixH/30), (PIX)12);
+
+    // remember the 3D ray under the cursor (used when clicking)
+    CPerspectiveProjection3D prCursor = prProjection;
+    prCursor.ViewerPlacementL() = plViewer;
+    prCursor.Prepare();
+    CPlacement3D plRay;
+    prCursor.RayThroughPoint(FLOAT3D((FLOAT)pixX, (FLOAT)(pixH-pixY), 0.0f), plRay);
+    AnglesToDirectionVector(plRay.pl_OrientationAngle, _vMentalRayDir);
+    _vMentalRayOrigin = plRay.pl_PositionVector;
+    _bMentalRayValid = TRUE;
+
     // arrow body: a triangle made of lines (black outline, green inside)
     for (PIX i=0; i<pixSize; i++) {
       const PIX pixLen = i*2/3;
       pdp->DrawLine(pixX-1, pixY+i, pixX+pixLen+2, pixY+i, C_BLACK|CT_OPAQUE);
       pdp->DrawLine(pixX,   pixY+i, pixX+pixLen,   pixY+i, C_GREEN|CT_OPAQUE);
     }
+
+    // texts: chosen enemy next to the cursor, help line at the top
+    const FLOAT fScale = pixH/480.0f;
+    pdp->SetFont(_pfdDisplayFont);
+    pdp->SetTextAspect(1.0f);
+    pdp->SetTextScaling(fScale);
+    CTString strEnemy;
+    strEnemy.PrintF("%d %s", mm_iEnemy, _astrMentalEnemies[Clamp(mm_iEnemy, (INDEX)1, (INDEX)MM_ENEMY_COUNT)]);
+    pdp->PutText(strEnemy, pixX+pixSize, pixY+pixSize/2, C_GREEN|CT_OPAQUE);
+    CTString strHelp = "MENTAL MODE   1-7: enemy   Left click: spawn   Wheel: zoom   Middle button: rotate";
+    pdp->PutText(strHelp, PIX(10*fScale), PIX(10*fScale), C_GREEN|CT_OPAQUE);
   }
 
   void RenderHUD( CPerspectiveProjection3D &prProjection, CDrawPort *pdp,
@@ -5033,7 +5128,7 @@ functions:
     }
     if (bMentalHUD) {
       // Mental Mod: draw the mouse cursor instead of the crosshair
-      RenderMentalCursor(pdp);
+      RenderMentalCursor(prProjection, pdp, plViewOld);
     } else if (!bSniping) {
 	  if (GetFlags()&ENF_ALIVE) // [SSE] Hide Crosshair If Dead
       {
