@@ -50,6 +50,12 @@ static EntityInfo eiMentalSam = {
   0.0f, 1.0f, 0.0f,     // target (body)
 };
 
+// movement flags (same values as in EnemyBase)
+#ifndef MF_MOVEZ
+#define MF_MOVEZ    (1L<<0)
+#define MF_ROTATEH  (1L<<1)
+#endif
+
 // where the weapon fires from, relative to Sam
 #define SAM_FIREPOS FLOAT3D(0.25f, 1.35f, -0.6f)
 
@@ -72,6 +78,10 @@ properties:
   2 FLOAT m_fStrafe = 1.0f,       // which side to strafe to next
   3 INDEX m_iShot = 0,            // shot counter inside an attack
   4 FLOAT m_fSamDist = 0.0f,      // distance to the target when the attack started
+  5 FLOAT m_fSideDir = 1.0f,      // strafing direction (-1 left, +1 right)
+  6 FLOAT m_tmChangeSide = 0.0f,  // when to pick a new strafing direction
+  7 FLOAT3D m_vLastPos = FLOAT3D(0,0,0), // for noticing that Sam is stuck
+  8 FLOAT m_tmLastPosCheck = 0.0f,
  10 CSoundObject m_soWeapon,
 
 components:
@@ -236,16 +246,118 @@ functions:
     m_iSamWeapon = (MentalSamWeapon) iWeapon;
   }
 
-  // turn towards the target (for one tick)
-  void SamFaceEnemy(void)
+  // would Sam fall down a pit moving this way? (checks 3 meters ahead)
+  // (idea from Dreamy Cecil's bot mod)
+  BOOL SamWouldFall(const FLOAT3D &vMoveRelative)
   {
-    if (m_penEnemy==NULL) {
+    FLOAT fLen = vMoveRelative.Length();
+    if (fLen<0.1f) {
+      return FALSE;
+    }
+    FLOAT3D vCheck = vMoveRelative/fLen*3.0f + FLOAT3D(0.0f, 2.0f, 0.0f);
+    const FLOAT3D vNextOld = en_vNextPosition;
+    const FLOAT fStepOld = en_fStepDnHeight;
+    en_vNextPosition = GetPlacement().pl_PositionVector + vCheck*GetRotationMatrix();
+    en_fStepDnHeight = 16.0f;
+    BOOL bFall = WouldFallInNextPosition();
+    en_vNextPosition = vNextOld;
+    en_fStepDnHeight = fStepOld;
+    return bFall;
+  }
+
+  // fight like a player: always face the target, keep strafing around it,
+  // back off when it's too close and close in when it's too far
+  // (strafing behaviour inspired by Dreamy Cecil's bot mod)
+  ULONG SamCombatMovement(FLOAT tmUpdate)
+  {
+    ULONG ulFlags = 0;
+    if (!IsValidForEnemy(m_penEnemy)) {
+      StopMoving();
+      return 0;
+    }
+    const FLOAT tmNow = _pTimer->CurrentTick();
+
+    // pick a random strafing side every 2-4 seconds
+    if (tmNow>=m_tmChangeSide) {
+      m_fSideDir = (IRnd()%2==0) ? -1.0f : 1.0f;
+      m_tmChangeSide = tmNow + 2.0f + FRnd()*2.0f;
+    }
+    // if Sam barely moved in the last second, he's stuck: go the other way
+    if (tmNow>=m_tmLastPosCheck+1.0f) {
+      FLOAT fMoved = (GetPlacement().pl_PositionVector-m_vLastPos).Length();
+      if (fMoved<1.0f) {
+        m_fSideDir = -m_fSideDir;
+        m_tmChangeSide = tmNow + 2.0f;
+      }
+      m_vLastPos = GetPlacement().pl_PositionVector;
+      m_tmLastPosCheck = tmNow;
+    }
+
+    // face the target
+    FLOAT3D vToEnemy = m_penEnemy->GetPlacement().pl_PositionVector-GetPlacement().pl_PositionVector;
+    FLOAT fDist = vToEnemy.Length();
+    FLOAT3D vDir = vToEnemy;
+    vDir.SafeNormalize();
+    ANGLE aHeading = NormalizeAngle(GetRelativeHeading(vDir));
+    tmUpdate = ClampDn(tmUpdate, _pTimer->TickQuantum);
+    SetDesiredRotation(ANGLE3D(Clamp(aHeading/tmUpdate, -720.0f, 720.0f), 0, 0));
+    if (Abs(aHeading)>1.0f) {
+      ulFlags |= MF_ROTATEH;
+    }
+
+    // strafe sideways all the time, harder when hurt
+    FLOAT fHurt = 1.0f-Clamp(GetHealth()/ClampDn(m_fMaxHealth, 1.0f), 0.0f, 1.0f);
+    FLOAT3D vMove(m_fSideDir*(5.0f+4.0f*fHurt), 0.0f, 0.0f);
+    // back off when too close, close in when too far (+z is backwards)
+    if (fDist<8.0f) {
+      vMove(3) = 7.0f;
+    } else if (fDist>50.0f) {
+      vMove(3) = -7.0f;
+    }
+    // don't run into a pit
+    if (SamWouldFall(vMove)) {
+      m_fSideDir = -m_fSideDir;
+      vMove(1) = -vMove(1);
+      if (SamWouldFall(vMove)) {
+        vMove = FLOAT3D(0.0f, 0.0f, 0.0f);
+      }
+    }
+    SetDesiredTranslation(vMove);
+    if (vMove.Length()>0.1f) {
+      ulFlags |= MF_MOVEZ;
+    }
+
+    // legs
+    if (vMove(3)>1.0f) {
+      StartModelAnim(PLAYER_ANIM_BACKPEDALRUN, AOF_LOOPING|AOF_NORESTART);
+    } else if (vMove.Length()>0.1f) {
+      RunningAnim();
+    } else {
+      StandingAnim();
+    }
+    return ulFlags;
+  }
+
+  // in a fight, Sam moves his own way instead of walking straight at the enemy like a monster
+  ULONG SetDesiredMovement(void)
+  {
+    if (m_dtDestination==DT_PLAYERCURRENT && IsValidForEnemy(m_penEnemy)) {
+      return SamCombatMovement(m_fMoveFrequency);
+    }
+    return CEnemyBase::SetDesiredMovement();
+  }
+  void MovementAnimation(ULONG ulFlags)
+  {
+    // in a fight the legs animation is already set by SamCombatMovement()
+    if (m_dtDestination==DT_PLAYERCURRENT && IsValidForEnemy(m_penEnemy)) {
       return;
     }
-    FLOAT3D vDir = m_penEnemy->GetPlacement().pl_PositionVector-GetPlacement().pl_PositionVector;
-    vDir.SafeNormalize();
-    ANGLE aRelative = GetRelativeHeading(vDir);
-    SetDesiredRotation(ANGLE3D(Clamp(aRelative/_pTimer->TickQuantum, -900.0f, 900.0f), 0, 0));
+    CEnemyBase::MovementAnimation(ulFlags);
+  }
+  // check more often than monsters do, so Sam reacts quickly
+  FLOAT GetAttackMoveFrequency(FLOAT fEnemyDistance)
+  {
+    return 0.1f;
   }
 
   // fire bullets at the target, like the player's guns do
@@ -269,6 +381,23 @@ functions:
       ((CBullet&)*penBullet).LaunchBullet(i<2, FALSE, TRUE);
     }
     ((CBullet&)*penBullet).DestroyBullet();
+  }
+
+  // shoot a rocket where the target will be (leading moving targets, like a good player)
+  void SamShootRocket(void)
+  {
+    if (m_penEnemy==NULL) {
+      return;
+    }
+    FLOAT3D vGun = GetPlacement().pl_PositionVector + SAM_FIREPOS*GetRotationMatrix();
+    FLOAT3D vEnemyPos = m_penEnemy->GetPlacement().pl_PositionVector;
+    FLOAT3D vEnemySpeed = FLOAT3D(0.0f, 0.0f, 0.0f);
+    if (m_penEnemy->GetPhysicsFlags()&EPF_MOVABLE) {
+      vEnemySpeed = ((CMovableEntity&)*m_penEnemy).en_vCurrentTranslationAbsolute;
+    }
+    FLOAT3D vPredicted = CalculatePredictedPosition(vGun, vEnemyPos, 30.0f, vEnemySpeed,
+      GetPlacement().pl_PositionVector(2));
+    ShootPredictedProjectile(PRT_ROCKET, vPredicted, SAM_FIREPOS, ANGLE3D(0, 0, 0));
   }
 
   // Sam never stops to play a "hurt" animation (that froze him when many enemies hit him)
@@ -350,6 +479,12 @@ procedures:
 /************************************************************
  *                A T T A C K   E N E M Y                   *
  ************************************************************/
+  // enemy is close: the monster code calls this "hit", Sam uses the shotgun
+  Hit(EVoid) : CEnemyBase::Hit {
+    autocall SamShotgun() EEnd;
+    return EReturn();
+  };
+
   // pick a weapon by distance, like a player would
   Fire(EVoid) : CEnemyBase::Fire {
     if (m_penEnemy==NULL) {
@@ -375,20 +510,18 @@ procedures:
       SamBodyAnim(BODY_ANIM_SHOTGUN_DRAW, 0);
       autowait(0.25f);
     }
-    SamFaceEnemy();
-    autowait(_pTimer->TickQuantum);
-    SetDesiredRotation(ANGLE3D(0, 0, 0));
-
+    SamCombatMovement(_pTimer->TickQuantum);
     SamBodyAnim(BODY_ANIM_SHOTGUN_FIRELONG, 0);
     PlaySound(m_soWeapon, SOUND_DS_FIRE, SOF_3D);
     SamFireBullets(14, 10.0f, 0.06f);
 
-    // back off while reloading
-    SetDesiredTranslation(FLOAT3D(0.0f, 0.0f, 5.0f));
-    StartModelAnim(PLAYER_ANIM_BACKPEDALRUN, AOF_LOOPING|AOF_NORESTART);
-    autowait(0.6f);
-    SetDesiredTranslation(FLOAT3D(0.0f, 0.0f, 0.0f));
-    StandingAnim();
+    // keep moving while reloading
+    m_iShot = 0;
+    while (m_iShot<12 && IsValidForEnemy(m_penEnemy)) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      m_iShot++;
+      autowait(0.05f);
+    }
     SamBodyAnim(BODY_ANIM_SHOTGUN_STAND, AOF_LOOPING);
     return EEnd();
   };
@@ -400,25 +533,18 @@ procedures:
       SamBodyAnim(BODY_ANIM_MINIGUN_DRAW, 0);
       autowait(0.3f);
     }
-    // strafe to the other side than last time
-    m_fStrafe = -m_fStrafe;
-    SetDesiredTranslation(FLOAT3D(m_fStrafe*5.0f, 0.0f, 0.0f));
-    StartModelAnim(PLAYER_ANIM_RUN, AOF_LOOPING|AOF_NORESTART);
     SamBodyAnim(BODY_ANIM_MINIGUN_FIRELONG, AOF_LOOPING);
     PlaySound(m_soWeapon, SOUND_MG_FIRE, SOF_3D|SOF_LOOP);
 
     m_iShot = 0;
     while (m_iShot<16 && IsValidForEnemy(m_penEnemy)) {
-      SamFaceEnemy();
+      SamCombatMovement(_pTimer->TickQuantum);
       SamFireBullets(1, 10.0f, 0.015f);
       m_iShot++;
       autowait(0.05f);
     }
 
     m_soWeapon.Stop();
-    SetDesiredTranslation(FLOAT3D(0.0f, 0.0f, 0.0f));
-    SetDesiredRotation(ANGLE3D(0, 0, 0));
-    StandingAnim();
     SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
     return EEnd();
   };
@@ -430,17 +556,17 @@ procedures:
       SamBodyAnim(BODY_ANIM_MINIGUN_DRAW, 0);
       autowait(0.3f);
     }
-    SamFaceEnemy();
-    autowait(_pTimer->TickQuantum);
-    SetDesiredRotation(ANGLE3D(0, 0, 0));
-
+    // two rockets, half a second apart, moving all the time
     m_iShot = 0;
-    while (m_iShot<2 && IsValidForEnemy(m_penEnemy)) {
-      SamBodyAnim(BODY_ANIM_MINIGUN_FIRESHORT, 0);
-      ShootProjectile(PRT_ROCKET, SAM_FIREPOS, ANGLE3D(0, 0, 0));
-      PlaySound(m_soWeapon, SOUND_RL_FIRE, SOF_3D);
+    while (m_iShot<20 && IsValidForEnemy(m_penEnemy)) {
+      SamCombatMovement(_pTimer->TickQuantum);
+      if (m_iShot==0 || m_iShot==10) {
+        SamBodyAnim(BODY_ANIM_MINIGUN_FIRESHORT, 0);
+        SamShootRocket();
+        PlaySound(m_soWeapon, SOUND_RL_FIRE, SOF_3D);
+      }
       m_iShot++;
-      autowait(0.5f);
+      autowait(0.05f);
     }
     SamBodyAnim(BODY_ANIM_MINIGUN_STAND, AOF_LOOPING);
     return EEnd();
