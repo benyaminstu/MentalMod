@@ -1,0 +1,59 @@
+# Builds Serious Sam Classic: The Second Encounter (open-source engine) for Windows x64
+# and uploads the ready-to-use Bin folder as a downloadable artifact.
+
+name: Build Mental Mod (Windows)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:   # adds a "Run workflow" button in the Actions tab
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Get the source code
+        uses: actions/checkout@v4
+
+      - name: Set up the Microsoft compiler
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Prepare sources
+        working-directory: SamTSE\Sources
+        shell: cmd
+        run: copy /Y EntitiesMP\PlayerWeapons_old.es EntitiesMP\PlayerWeapons.es
+
+      - name: Build tools and libraries
+        working-directory: SamTSE\Sources
+        shell: cmd
+        run: >
+          msbuild SamTSE.sln /m
+          /p:Configuration=Release /p:Platform=x64
+          /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          "/t:Ecc;libogg;libvorbis;libvorbisfile;amp11lib"
+
+      - name: Build engine and game
+        working-directory: SamTSE\Sources
+        shell: cmd
+        run: >
+          msbuild SamTSE.sln /m
+          /p:Configuration=Release /p:Platform=x64
+          /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          "/t:Engine;Shaders;EntitiesMP;GameMP;SeriousSam"
+
+      - name: Package the game files
+        shell: cmd
+        run: |
+          mkdir out\SamTSE\Bin
+          copy SamTSE\Bin\*.dll out\SamTSE\Bin
+          copy SamTSE\Bin\*.exe out\SamTSE\Bin
+          copy SamTSE\SE1_10b.gro out\SamTSE
+          copy SamTSE\ModEXT.txt out\SamTSE
+          dir /s out
+
+      - name: Upload the result
+        uses: actions/upload-artifact@v4
+        with:
+          name: MentalMod-win64
+          path: out
