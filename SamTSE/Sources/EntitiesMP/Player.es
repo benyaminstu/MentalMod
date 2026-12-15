@@ -43,6 +43,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "EntitiesMP/Werebull.h"
 #include "EntitiesMP/Walker.h"
 #include "EntitiesMP/Scorpman.h"
+#include "EntitiesMP/Beast.h"
+#include "EntitiesMP/Elemental.h"
 #include "EntitiesMP/HealthItem.h"
 #include "EntitiesMP/ArmorItem.h"
 #include "EntitiesMP/WeaponItem.h"
@@ -375,16 +377,62 @@ FLOAT mm_fCursorY = 0.0f;
 FLOAT mm_fCursorSpeed = 1.0f;   // console: mm_cursorspeed
 FLOAT mm_fScrollSpeed = 1.7f;   // console: mm_scrollspeed (moving the map with the screen edges)
 FLOAT mm_fMoveSpeed   = 5.0f;   // console: mm_movespeed (moving the map with the keyboard)
-INDEX mm_iEnemy       = 1;      // which enemy the left click spawns (keys 1-7)
+INDEX mm_iEnemy       = 0;      // which enemy the left click spawns (index in the table below)
 // the 3D ray under the cursor, updated every frame when drawing the cursor
 static FLOAT3D _vMentalRayOrigin = FLOAT3D(0,0,0);
 static FLOAT3D _vMentalRayDir    = FLOAT3D(0,0,-1);
 static BOOL    _bMentalRayValid  = FALSE;
 
-#define MM_ENEMY_COUNT 7
-static const char *_astrMentalEnemies[MM_ENEMY_COUNT+1] = {
-  "", "Gnaar", "Kleer", "Kamikaze", "Rocketeer", "Werebull", "Biomech", "Arachnoid",
+// all enemies Mental can spawn: number key (1-8), name.
+// pressing the same number again picks the next enemy with that number
+struct MentalEnemy {
+  INDEX me_iKey;
+  const char *me_strName;
 };
+static const MentalEnemy _ameMentalEnemies[] = {
+  { 1, "Gnaar" },                 //  0
+  { 1, "Big Gnaar" },             //  1
+  { 2, "Kleer" },                 //  2
+  { 3, "Beheaded Firecracker" },  //  3
+  { 3, "Beheaded Rocketeer" },    //  4
+  { 3, "Beheaded Bomber" },       //  5
+  { 3, "Beheaded Kamikaze" },     //  6
+  { 4, "Sirian Werebull" },       //  7
+  { 5, "Minor Biomechanoid" },    //  8
+  { 5, "Major Biomechanoid" },    //  9
+  { 6, "Juvenile Arachnoid" },    // 10
+  { 6, "Adult Arachnoid" },       // 11
+  { 7, "Scythian Harpy" },        // 12
+  { 7, "Marsh Hopper" },          // 13
+  { 7, "Chainsaw Freak" },        // 14
+  { 7, "Zumb'ul" },               // 15
+  { 8, "Reptiloid" },             // 16
+  { 8, "Reptiloid Highlander" },  // 17
+  { 8, "Reptiloid Demon" },       // 18
+  { 8, "Lava Golem" },            // 19
+  { 8, "Big Lava Golem" },        // 20
+};
+#define MM_ENEMY_COUNT INDEX(sizeof(_ameMentalEnemies)/sizeof(_ameMentalEnemies[0]))
+
+// choose the next enemy for a number key
+static void MentalChooseEnemy(INDEX iKey)
+{
+  // if the current enemy has this key, try the next one with the same key
+  if (_ameMentalEnemies[mm_iEnemy].me_iKey==iKey) {
+    INDEX iNext = mm_iEnemy+1;
+    if (iNext<MM_ENEMY_COUNT && _ameMentalEnemies[iNext].me_iKey==iKey) {
+      mm_iEnemy = iNext;
+      return;
+    }
+  }
+  // otherwise take the first one with this key
+  for (INDEX i=0; i<MM_ENEMY_COUNT; i++) {
+    if (_ameMentalEnemies[i].me_iKey==iKey) {
+      mm_iEnemy = i;
+      return;
+    }
+  }
+}
 static FLOAT _fMentalAspect = 4.0f/3.0f;  // screen width/height, updated when drawing   
 
 // interface control
@@ -1369,6 +1417,13 @@ components:
 303 class   CLASS_MM_WEREBULL  "Classes\\Werebull.ecl",
 304 class   CLASS_MM_WALKER    "Classes\\Walker.ecl",
 305 class   CLASS_MM_SCORPMAN  "Classes\\Scorpman.ecl",
+306 class   CLASS_MM_WOMAN     "Classes\\Woman.ecl",
+307 class   CLASS_MM_GIZMO     "Classes\\Gizmo.ecl",
+308 class   CLASS_MM_CHAINSAW  "Classes\\ChainsawFreak.ecl",
+309 class   CLASS_MM_GUFFY     "Classes\\Guffy.ecl",
+310 class   CLASS_MM_BEAST     "Classes\\Beast.ecl",
+311 class   CLASS_MM_DEMON     "Classes\\Demon.ecl",
+312 class   CLASS_MM_ELEMENTAL "Classes\\Elemental.ecl",
 
 
 functions:
@@ -4645,10 +4700,8 @@ functions:
       }
       // number keys choose the enemy
       if ((ulNewButtons&PLACT_SELECT_WEAPON_MASK)!=0) {
-        INDEX iChoice = (ulNewButtons&PLACT_SELECT_WEAPON_MASK)>>PLACT_SELECT_WEAPON_SHIFT;
-        if (iChoice>=1 && iChoice<=MM_ENEMY_COUNT) {
-          mm_iEnemy = iChoice;
-        }
+        INDEX iKey = (ulNewButtons&PLACT_SELECT_WEAPON_MASK)>>PLACT_SELECT_WEAPON_SHIFT;
+        MentalChooseEnemy(iKey);
       }
       // left click spawns the chosen enemy under the cursor
       if ((ulNewButtons&PLACT_FIRE) && !IsPredictor()) {
@@ -5028,19 +5081,59 @@ functions:
 
     CEntity *pen = NULL;
     switch (mm_iEnemy) {
-      case 1: { pen = CreateEntity(plSpawn, CLASS_MM_EYEMAN); } break;
+      case 0: { pen = CreateEntity(plSpawn, CLASS_MM_EYEMAN); } break;
+      case 1: {
+        pen = CreateEntity(plSpawn, CLASS_MM_EYEMAN);
+        ((CEyeman&)*pen).m_EecChar = EYC_SERGEANT;
+      } break;
       case 2: { pen = CreateEntity(plSpawn, CLASS_MM_BONEMAN); } break;
       case 3: {
         pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
-        ((CHeadman&)*pen).m_hdtType = HDT_KAMIKAZE;
+        ((CHeadman&)*pen).m_hdtType = HDT_FIRECRACKER;
       } break;
       case 4: {
         pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
         ((CHeadman&)*pen).m_hdtType = HDT_ROCKETMAN;
       } break;
-      case 5: { pen = CreateEntity(plSpawn, CLASS_MM_WEREBULL); } break;
-      case 6: { pen = CreateEntity(plSpawn, CLASS_MM_WALKER); } break;
-      case 7: { pen = CreateEntity(plSpawn, CLASS_MM_SCORPMAN); } break;
+      case 5: {
+        pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
+        ((CHeadman&)*pen).m_hdtType = HDT_BOMBERMAN;
+      } break;
+      case 6: {
+        pen = CreateEntity(plSpawn, CLASS_MM_HEADMAN);
+        ((CHeadman&)*pen).m_hdtType = HDT_KAMIKAZE;
+      } break;
+      case 7: { pen = CreateEntity(plSpawn, CLASS_MM_WEREBULL); } break;
+      case 8: { pen = CreateEntity(plSpawn, CLASS_MM_WALKER); } break;
+      case 9: {
+        pen = CreateEntity(plSpawn, CLASS_MM_WALKER);
+        ((CWalker&)*pen).m_EwcChar = WLC_SERGEANT;
+      } break;
+      case 10: { pen = CreateEntity(plSpawn, CLASS_MM_SCORPMAN); } break;
+      case 11: {
+        pen = CreateEntity(plSpawn, CLASS_MM_SCORPMAN);
+        ((CScorpman&)*pen).m_smtType = SMT_GENERAL;
+      } break;
+      case 12: { pen = CreateEntity(plSpawn, CLASS_MM_WOMAN); } break;
+      case 13: { pen = CreateEntity(plSpawn, CLASS_MM_GIZMO); } break;
+      case 14: { pen = CreateEntity(plSpawn, CLASS_MM_CHAINSAW); } break;
+      case 15: { pen = CreateEntity(plSpawn, CLASS_MM_GUFFY); } break;
+      case 16: { pen = CreateEntity(plSpawn, CLASS_MM_BEAST); } break;
+      case 17: {
+        pen = CreateEntity(plSpawn, CLASS_MM_BEAST);
+        ((CBeast&)*pen).m_bcType = BT_BIG;
+      } break;
+      case 18: { pen = CreateEntity(plSpawn, CLASS_MM_DEMON); } break;
+      case 19: {
+        pen = CreateEntity(plSpawn, CLASS_MM_ELEMENTAL);
+        ((CElemental&)*pen).m_EetType = ELT_LAVA;
+        ((CElemental&)*pen).m_EecChar = ELC_SMALL;
+      } break;
+      case 20: {
+        pen = CreateEntity(plSpawn, CLASS_MM_ELEMENTAL);
+        ((CElemental&)*pen).m_EetType = ELT_LAVA;
+        ((CElemental&)*pen).m_EecChar = ELC_BIG;
+      } break;
       default: { return; }
     }
     pen->Initialize();
@@ -5080,10 +5173,11 @@ functions:
     pdp->SetTextAspect(1.0f);
     pdp->SetTextScaling(fScale);
     CTString strEnemy;
-    strEnemy.PrintF("%d %s", mm_iEnemy, _astrMentalEnemies[Clamp(mm_iEnemy, (INDEX)1, (INDEX)MM_ENEMY_COUNT)]);
+    mm_iEnemy = Clamp(mm_iEnemy, (INDEX)0, MM_ENEMY_COUNT-1);
+    strEnemy.PrintF("%d  %s", _ameMentalEnemies[mm_iEnemy].me_iKey, _ameMentalEnemies[mm_iEnemy].me_strName);
     pdp->PutText(strEnemy, pixX+pixSize, pixY+pixSize/2, C_GREEN|CT_OPAQUE);
-    CTString strHelp = "MENTAL MODE   1-7: enemy   Left click: spawn   Wheel: zoom   Middle button: rotate";
-    pdp->PutText(strHelp, PIX(10*fScale), PIX(10*fScale), C_GREEN|CT_OPAQUE);
+    CTString strHelp = "MENTAL MODE   1-8: enemy (press again for more)   Left click: spawn   Wheel: zoom   Middle button: rotate";
+    pdp->PutText(strHelp, PIX(10*fScale), pixH-PIX(24*fScale), C_GREEN|CT_OPAQUE);
   }
 
   void RenderHUD( CPerspectiveProjection3D &prProjection, CDrawPort *pdp,
@@ -5193,7 +5287,10 @@ functions:
         penHUDPlayer = (CPlayer*) pen->m_penTargeting.ep_pen;
         bSnooping = TRUE;
       }
-      DrawHUD( penHUDPlayer, pdp, bSnooping, penHUDOwner);
+      // Mental Mod: Sam's HUD (health, ammo, score) is hidden in Mental mode
+      if (!(mm_bMental && CheatsEnabled())) {
+        DrawHUD( penHUDPlayer, pdp, bSnooping, penHUDOwner);
+      }
     }
   }
 
