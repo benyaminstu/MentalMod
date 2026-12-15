@@ -38,7 +38,20 @@ event EViewInit {
 
 %{
 
-void CPlayerView_Precache(void) 
+// ---- Mental Mod: overhead (strategy) camera settings ----
+// They can be changed from the in-game console (~ key), e.g.  mm_fOverheadDistance = 30
+INDEX mm_bOverhead          = TRUE;   // 1 = the 3rd person key (H) gives the overhead view
+FLOAT mm_fOverheadDistance  = 20.0f;  // how far the camera is from Sam
+FLOAT mm_fOverheadPitch     = 60.0f;  // how steeply it looks down (90 = straight down)
+
+void CPlayerView_OnInitClass(void)
+{
+  _pShell->DeclareSymbol("persistent user INDEX mm_bOverhead;",         (void *) &mm_bOverhead);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_fOverheadDistance;", (void *) &mm_fOverheadDistance);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_fOverheadPitch;",    (void *) &mm_fOverheadPitch);
+}
+
+void CPlayerView_Precache(void)
 {
   CDLLEntityClass *pdec = &CPlayerView_DLLClass;
   pdec->PrecacheModel(MODEL_MARKER);
@@ -50,7 +63,7 @@ void CPlayerView_Precache(void)
 class export CPlayerView : CMovableEntity {
 name      "Player View";
 thumbnail "";
-features "CanBePredictable";
+features "ImplementsOnInitClass", "CanBePredictable";
 
 properties:
   1 CEntityPointer m_penOwner,            // class which owns it
@@ -105,7 +118,13 @@ functions:
     CPlacement3D pl = ((CPlayerEntity&) *m_penOwner).en_plViewpoint;
     BOOL bFollowCrossHair = TRUE;
 
-    if (m_iViewType == VT_3RDPERSONVIEW) {
+    if (m_iViewType == VT_3RDPERSONVIEW && mm_bOverhead) {
+      // Mental Mod: overhead camera - high above and behind Sam, looking down
+      pl.pl_OrientationAngle(1) = 0.0f;                                   // face where Sam's body faces
+      pl.pl_OrientationAngle(2) = -Clamp(mm_fOverheadPitch, 10.0f, 90.0f); // look down
+      fDistance = Clamp(mm_fOverheadDistance, 3.0f, 200.0f);
+      bFollowCrossHair = FALSE;
+    } else if (m_iViewType == VT_3RDPERSONVIEW) {
       // little above player eyes so it can be seen where he is firing
       pl.pl_OrientationAngle(2) -= 12.0f; //10.0f;
       pl.pl_PositionVector(2) += 1.0f;
