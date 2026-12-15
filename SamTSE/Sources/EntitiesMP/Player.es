@@ -366,6 +366,7 @@ extern FLOAT mm_fOverheadDistance;
 FLOAT mm_fCursorX = 0.0f;
 FLOAT mm_fCursorY = 0.0f;
 FLOAT mm_fCursorSpeed = 1.0f;   // console: mm_cursorspeed
+FLOAT mm_fScrollSpeed = 1.7f;   // console: mm_scrollspeed (moving the map with the screen edges)
 static FLOAT _fMentalAspect = 4.0f/3.0f;  // screen width/height, updated when drawing   
 
 // interface control
@@ -515,10 +516,17 @@ DECL_DLL void ctl_ComposeActionPacket(const CPlayerCharacter &pc, CPlayerAction 
   // Mental Mod: the mouse moves a free cursor instead of turning the view
   BOOL bMental = mm_bMental && penThis->CheatsEnabled();
   if (bMental) {
-    const FLOAT fSpeed = mm_fCursorSpeed/45.0f;
-    mm_fCursorX = Clamp(mm_fCursorX - paAction.pa_aRotation(1)*fSpeed, -1.0f, 1.0f);
-    mm_fCursorY = Clamp(mm_fCursorY - paAction.pa_aRotation(2)*fSpeed*_fMentalAspect, -1.0f, 1.0f);
-    paAction.pa_aRotation     = ANGLE3D(0,0,0);
+    if (_pInput->GetButtonState(KID_MOUSE3)) {
+      // holding the middle mouse button: left/right mouse movement rotates the map
+      paAction.pa_aRotation(2)  = 0.0f;
+      paAction.pa_aRotation(3)  = 0.0f;
+    } else {
+      // otherwise the mouse moves the cursor
+      const FLOAT fSpeed = mm_fCursorSpeed/45.0f;
+      mm_fCursorX = Clamp(mm_fCursorX - paAction.pa_aRotation(1)*fSpeed, -1.0f, 1.0f);
+      mm_fCursorY = Clamp(mm_fCursorY - paAction.pa_aRotation(2)*fSpeed*_fMentalAspect, -1.0f, 1.0f);
+      paAction.pa_aRotation     = ANGLE3D(0,0,0);
+    }
     paAction.pa_aViewRotation = ANGLE3D(0,0,0);
   }
 
@@ -540,15 +548,6 @@ DECL_DLL void ctl_ComposeActionPacket(const CPlayerCharacter &pc, CPlayerAction 
   if(pctlCurrent.bMoveRight || (pctlCurrent.bStrafe&&pctlCurrent.bTurnRight)) paAction.pa_vTranslation(1) += plr_fSpeedSide;
   if(pctlCurrent.bMoveUp       ) paAction.pa_vTranslation(2) += plr_fSpeedUp;
   if(pctlCurrent.bMoveDown     ) paAction.pa_vTranslation(2) -= plr_fSpeedUp;
-
-  // Mental Mod: move the map when the cursor touches a screen edge
-  if (bMental) {
-    const FLOAT fEdge = 0.97f;
-    if (mm_fCursorX >  fEdge) paAction.pa_vTranslation(1) += plr_fSpeedSide;
-    if (mm_fCursorX < -fEdge) paAction.pa_vTranslation(1) -= plr_fSpeedSide;
-    if (mm_fCursorY < -fEdge) paAction.pa_vTranslation(3) -= plr_fSpeedForward;
-    if (mm_fCursorY >  fEdge) paAction.pa_vTranslation(3) += plr_fSpeedBackward;
-  }
 
   const FLOAT fQuantum = _pTimer->TickQuantum;
   if(pctlCurrent.bTurnLeft  && !pctlCurrent.bStrafe) penThis->m_aLocalRotation(1) += ctl_fButtonRotationSpeedH*fQuantum;
@@ -826,6 +825,7 @@ void CPlayer_OnInitClass(void)
 
   // cheats
   _pShell->DeclareSymbol("persistent user FLOAT mm_cursorspeed;", (void *) &mm_fCursorSpeed);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_scrollspeed;", (void *) &mm_fScrollSpeed);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -4141,6 +4141,13 @@ functions:
     // Mental Mod: the commander moves faster than Sam
     if (mm_bMental && CheatsEnabled()) {
       vTranslation *= 3.0f;
+      // move the map when the cursor touches a screen edge
+      const FLOAT fEdge = 0.97f;
+      const FLOAT fScroll = 3.0f*mm_fScrollSpeed;
+      if (mm_fCursorX >  fEdge) { vTranslation(1) += plr_fSpeedSide*fScroll; }
+      if (mm_fCursorX < -fEdge) { vTranslation(1) -= plr_fSpeedSide*fScroll; }
+      if (mm_fCursorY < -fEdge) { vTranslation(3) -= plr_fSpeedForward*fScroll; }
+      if (mm_fCursorY >  fEdge) { vTranslation(3) += plr_fSpeedBackward*fScroll; }
     }
     // turbo speed cheat
     if (cht_fTranslationMultiplier && CheatsEnabled()) { 
@@ -4617,7 +4624,7 @@ functions:
       }
       ulNewButtons &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV);
       // Mental doesn't shoot (the mouse button will be used for commands later)
-      ulNewButtons      &= ~PLACT_FIRE;
+      ulNewButtons      &= ~(PLACT_FIRE|PLACT_WEAPON_FLIP);
       ulReleasedButtons &= ~PLACT_FIRE;
       ulButtonsNow      &= ~PLACT_FIRE;
     }
