@@ -964,11 +964,12 @@ functions:
   };
 
   // check if an entity is valid for being your new enemy
-  BOOL IsValidForEnemy(CEntity *penPlayer)
+  // Mental Mod: virtual, and the computer-controlled Sam is a valid enemy too
+  virtual BOOL IsValidForEnemy(CEntity *penPlayer)
   {
     return 
       penPlayer!=NULL && 
-      IsDerivedFromClass(penPlayer, "Player") &&
+      (IsDerivedFromClass(penPlayer, "Player") || IsOfClass(penPlayer, "MentalSam")) &&
       penPlayer->GetFlags()&ENF_ALIVE;
   }
   

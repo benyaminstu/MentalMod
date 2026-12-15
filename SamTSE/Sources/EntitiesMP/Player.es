@@ -45,6 +45,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "EntitiesMP/Scorpman.h"
 #include "EntitiesMP/Beast.h"
 #include "EntitiesMP/Elemental.h"
+#include "EntitiesMP/Watcher.h"
+#include "EntitiesMP/MentalSam.h"
 #include "EntitiesMP/HealthItem.h"
 #include "EntitiesMP/ArmorItem.h"
 #include "EntitiesMP/WeaponItem.h"
@@ -420,6 +422,10 @@ FLOAT mm_fBudgetStart = 100.0f;  // console: mm_budgetstart
 FLOAT mm_fBudgetRate  = 10.0f;   // console: mm_budgetrate (points per second)
 FLOAT mm_fBudgetMax   = 1000.0f; // console: mm_budgetmax
 static INDEX _bMentalWasOn = FALSE;          // to give the start budget when Mental mode turns on
+// survival round: Sam must stay alive for mm_fSurvivalTime seconds
+FLOAT mm_fSurvivalTime = 300.0f;             // console: mm_survivaltime
+static FLOAT _tmMentalRoundStart = 0.0f;
+static INDEX _iMentalResult = 0;             // 0 = playing, 1 = Mental won, 2 = Sam won
 static FLOAT _tmMentalNoMoney = -100.0f;     // when a spawn failed for lack of budget (for the red message)
 #define MM_ENEMY_COUNT INDEX(sizeof(_ameMentalEnemies)/sizeof(_ameMentalEnemies[0]))
 
@@ -906,6 +912,7 @@ void CPlayer_OnInitClass(void)
   _pShell->DeclareSymbol("persistent user FLOAT mm_budgetstart;", (void *) &mm_fBudgetStart);
   _pShell->DeclareSymbol("persistent user FLOAT mm_budgetrate;", (void *) &mm_fBudgetRate);
   _pShell->DeclareSymbol("persistent user FLOAT mm_budgetmax;", (void *) &mm_fBudgetMax);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_survivaltime;", (void *) &mm_fSurvivalTime);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -1282,6 +1289,7 @@ properties:
  190 INDEX m_iSeriousBombCount = 0,      // ammount of serious bombs player owns
  191 INDEX m_iLastSeriousBombCount = 0,  // ammount of serious bombs player had before firing
  192 FLOAT m_tmSeriousBombFired = -10.0f,  // when the bomb was last fired
+ 193 CEntityPointer m_penMentalSam,          // Mental Mod: the computer-controlled Sam
 
 {
   ShellLaunchData ShellLaunchData_array;  // array of data describing flying empty shells
@@ -1437,6 +1445,7 @@ components:
 310 class   CLASS_MM_BEAST     "Classes\\Beast.ecl",
 311 class   CLASS_MM_DEMON     "Classes\\Demon.ecl",
 312 class   CLASS_MM_ELEMENTAL "Classes\\Elemental.ecl",
+313 class   CLASS_MM_SAM       "Classes\\MentalSam.ecl",
 
 
 functions:
@@ -3920,9 +3929,19 @@ functions:
       BOOL bMentalNow = mm_bMental && CheatsEnabled();
       if (bMentalNow && !_bMentalWasOn) {
         mm_fBudget = mm_fBudgetStart;
+        MentalStartRound();
       }
-      if (bMentalNow) {
+      if (!bMentalNow && _bMentalWasOn) {
+        MentalEndRound();
+      }
+      if (bMentalNow && _iMentalResult==0) {
         mm_fBudget = Clamp(mm_fBudget + mm_fBudgetRate*_pTimer->TickQuantum, 0.0f, mm_fBudgetMax);
+        // who won?
+        if (!MentalSamAlive()) {
+          _iMentalResult = 1;
+        } else if (_pTimer->CurrentTick()-_tmMentalRoundStart >= mm_fSurvivalTime) {
+          _iMentalResult = 2;
+        }
       }
       _bMentalWasOn = bMentalNow;
     }
@@ -5089,10 +5108,55 @@ functions:
   }
 
   // Draw player interface on screen.
+  // Mental Mod: is the computer-controlled Sam alive?
+  BOOL MentalSamAlive(void)
+  {
+    if (m_penMentalSam==NULL) {
+      return FALSE;
+    }
+    ULONG ulFlags = m_penMentalSam->GetFlags();
+    return (ulFlags&ENF_ALIVE) && !(ulFlags&ENF_DELETED);
+  }
+
+  // Mental Mod: start a survival round - Sam appears where you are
+  void MentalStartRound(void)
+  {
+    MentalEndRound();
+    CPlacement3D plSam = GetPlacement();
+    plSam.pl_OrientationAngle = ANGLE3D(plSam.pl_OrientationAngle(1), 0, 0);
+    m_penMentalSam = CreateEntity(plSam, CLASS_MM_SAM);
+    m_penMentalSam->Initialize();
+    // Mental floats above Sam, so they don't bump into each other
+    CPlacement3D plMental = GetPlacement();
+    plMental.pl_PositionVector += FLOAT3D(0.0f, 4.0f, 0.0f);
+    Teleport(plMental, FALSE);
+    _tmMentalRoundStart = _pTimer->CurrentTick();
+    _iMentalResult = 0;
+  }
+
+  // Mental Mod: end the round - remove Sam
+  void MentalEndRound(void)
+  {
+    if (m_penMentalSam!=NULL) {
+      if (!(m_penMentalSam->GetFlags()&ENF_DELETED)) {
+        // stop Sam's watcher the same way a dying enemy does
+        CEnemyBase *penSam = (CEnemyBase *)m_penMentalSam.ep_pen;
+        if (penSam->m_penWatcher!=NULL) {
+          penSam->m_penWatcher->SendEvent(EStop());
+          penSam->m_penWatcher->SendEvent(EEnd());
+        }
+        m_penMentalSam->Destroy();
+      }
+      m_penMentalSam = NULL;
+    }
+  }
+
   // Mental Mod: spawn the chosen enemy where the cursor points
   void MentalSpawnEnemy(void)
   {
     if (!_bMentalRayValid) { return; }
+    // no more spawning after the round is over
+    if (_iMentalResult!=0) { return; }
     // check the budget
     const INDEX iCost = _ameMentalEnemies[mm_iEnemy].me_iCost;
     if (mm_fBudget < iCost) {
@@ -5168,6 +5232,12 @@ functions:
       default: { return; }
     }
     mm_fBudget -= iCost;
+    // the new enemy goes straight for Sam
+    if (MentalSamAlive()) {
+      EWatch eWatch;
+      eWatch.penSeen = m_penMentalSam;
+      pen->SendEvent(eWatch);
+    }
     pen->Initialize();
   }
 
@@ -5223,6 +5293,44 @@ functions:
     const FLOAT fFill = (mm_fBudgetMax>0) ? Clamp(mm_fBudget/mm_fBudgetMax, 0.0f, 1.0f) : 0.0f;
     pdp->Fill(pixBarX, pixBarY, pixBarW, pixBarH, C_BLACK|0x80);
     pdp->Fill(pixBarX, pixBarY, PIX(pixBarW*fFill), pixBarH, C_GREEN|CT_OPAQUE);
+
+    // survival timer and Sam's health at the top center
+    if (m_penMentalSam!=NULL) {
+      FLOAT tmLeft = ClampDn(mm_fSurvivalTime-(_pTimer->CurrentTick()-_tmMentalRoundStart), 0.0f);
+      if (_iMentalResult!=0) {
+        tmLeft = 0.0f;
+      }
+      CTString strTime;
+      strTime.PrintF("SAM MUST SURVIVE  %d:%02d", INDEX(tmLeft)/60, INDEX(tmLeft)%60);
+      pdp->PutTextC(strTime, pixW/2, PIX(10*fScale), C_YELLOW|CT_OPAQUE);
+
+      FLOAT fSamHealth = 0.0f;
+      FLOAT fSamMax = 1.0f;
+      if (MentalSamAlive()) {
+        fSamHealth = ((CMentalSam&)*m_penMentalSam).GetHealth();
+        fSamMax = ClampDn(((CMentalSam&)*m_penMentalSam).m_fMaxHealth, 1.0f);
+      }
+      CTString strHealth;
+      strHealth.PrintF("SAM  %d / %d", INDEX(ClampDn(fSamHealth, 0.0f)), INDEX(fSamMax));
+      pdp->PutTextC(strHealth, pixW/2, PIX(30*fScale), C_RED|CT_OPAQUE);
+      const PIX pixSamBarW = PIX(200*fScale);
+      const PIX pixSamBarX = pixW/2-pixSamBarW/2;
+      const PIX pixSamBarY = PIX(48*fScale);
+      pdp->Fill(pixSamBarX, pixSamBarY, pixSamBarW, pixBarH, C_BLACK|0x80);
+      pdp->Fill(pixSamBarX, pixSamBarY, PIX(pixSamBarW*Clamp(fSamHealth/fSamMax, 0.0f, 1.0f)), pixBarH, C_RED|CT_OPAQUE);
+    }
+
+    // who won
+    if (_iMentalResult!=0) {
+      pdp->SetTextScaling(fScale*2.0f);
+      if (_iMentalResult==1) {
+        pdp->PutTextC("MENTAL WINS!", pixW/2, pixH/2-PIX(40*fScale), C_GREEN|CT_OPAQUE);
+      } else {
+        pdp->PutTextC("SAM SURVIVED!", pixW/2, pixH/2-PIX(40*fScale), C_YELLOW|CT_OPAQUE);
+      }
+      pdp->SetTextScaling(fScale);
+      pdp->PutTextC("type  mental  twice to play again", pixW/2, pixH/2, C_WHITE|CT_OPAQUE);
+    }
 
     // short red message after trying to spawn without enough budget
     if (_pTimer->CurrentTick()-_tmMentalNoMoney < 1.5f) {

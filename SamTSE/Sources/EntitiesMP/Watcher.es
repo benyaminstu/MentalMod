@@ -18,6 +18,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "EntitiesMP/StdH/StdH.h"
 
 #include "EntitiesMP/EnemyBase.h"
+#include "EntitiesMP/Player.h"
 %}
 
 // input parameter for watcher
@@ -96,9 +97,70 @@ functions:
     return 0;
   }
 
+  // Mental Mod: is the owner the computer-controlled Sam?
+  BOOL OwnerIsMentalSam(void)
+  {
+    return m_penOwner!=NULL && IsOfClass(m_penOwner, "MentalSam");
+  }
+
+  // Mental Mod: the computer-controlled Sam, if there is one alive
+  CEntity *GetMentalSam(void)
+  {
+    for (INDEX iPlayer=0; iPlayer<GetMaxPlayers(); iPlayer++) {
+      CPlayer *ppl = (CPlayer *)GetPlayerEntity(iPlayer);
+      if (ppl!=NULL && ppl->m_penMentalSam!=NULL) {
+        CEntity *penSam = ppl->m_penMentalSam;
+        if ((penSam->GetFlags()&ENF_ALIVE) && !(penSam->GetFlags()&ENF_DELETED)) {
+          return penSam;
+        }
+      }
+    }
+    return NULL;
+  }
+
+  // Mental Mod: for Sam, find the closest living enemy
+  CEntity *FindClosestEnemyForSam(FLOAT &fClosest)
+  {
+    CEntity *penClosest = NULL;
+    fClosest = UpperLimit(0.0f);
+    const FLOAT3D vOwner = m_penOwner->GetPlacement().pl_PositionVector;
+    {FOREACHINDYNAMICCONTAINER(GetWorld()->wo_cenEntities, CEntity, iten) {
+      CEntity *pen = iten;
+      if (pen==m_penOwner) {
+        continue;
+      }
+      if (!IsDerivedFromClass(pen, "Enemy Base") || IsOfClass(pen, "MentalSam")) {
+        continue;
+      }
+      if (!(pen->GetFlags()&ENF_ALIVE) || (pen->GetFlags()&ENF_DELETED)) {
+        continue;
+      }
+      if (((CEnemyBase *)pen)->m_bTemplate) {
+        continue;
+      }
+      FLOAT fDistance = (pen->GetPlacement().pl_PositionVector-vOwner).Length();
+      if (fDistance<fClosest) {
+        fClosest = fDistance;
+        penClosest = pen;
+      }
+    }}
+    return penClosest;
+  }
+
   // find closest player
   CEntity *FindClosestPlayer(void)
   {
+    // Mental Mod: Sam looks for enemies instead
+    if (OwnerIsMentalSam()) {
+      FLOAT fClosestEnemy;
+      CEntity *penEnemy = FindClosestEnemyForSam(fClosestEnemy);
+      if (penEnemy==NULL) {
+        fClosestEnemy = 10.0f;
+      }
+      m_fClosestPlayer = fClosestEnemy;
+      return penEnemy;
+    }
+
     CEntity *penClosestPlayer = NULL;
     FLOAT fClosestPlayer = UpperLimit(0.0f);
     // for all players
@@ -114,6 +176,16 @@ functions:
           fClosestPlayer = fDistance;
           penClosestPlayer = penPlayer;
         }
+      }
+    }
+    // Mental Mod: the computer-controlled Sam counts as a player
+    CEntity *penSam = GetMentalSam();
+    if (penSam!=NULL) {
+      FLOAT fDistance = 
+        (penSam->GetPlacement().pl_PositionVector-m_penOwner->GetPlacement().pl_PositionVector).Length();
+      if (fDistance<fClosestPlayer) {
+        fClosestPlayer = fDistance;
+        penClosestPlayer = penSam;
       }
     }
     // if no players found
@@ -138,6 +210,21 @@ functions:
     // if the owner is blind
     if( GetOwner()->m_bBlind) {
       // don't even bother checking
+      return;
+    }
+
+    // Mental Mod: Sam checks the closest enemy
+    if (OwnerIsMentalSam()) {
+      CEntity *penEnemy = FindClosestPlayer();
+      if (penEnemy!=NULL && GetOwner()->SeeEntity(penEnemy, Cos(GetOwner()->m_fViewAngle/2.0f))) {
+        SendWatchEvent(penEnemy);
+      }
+      return;
+    }
+    // Mental Mod: enemies check the computer-controlled Sam
+    CEntity *penSam = GetMentalSam();
+    if (penSam!=NULL && GetOwner()->SeeEntity(penSam, Cos(GetOwner()->m_fViewAngle/2.0f))) {
+      SendWatchEvent(penSam);
       return;
     }
 
@@ -248,6 +335,27 @@ functions:
       (penCurrentTarget->GetPlacement().pl_PositionVector-m_penOwner->GetPlacement().pl_PositionVector).Length();
     fClosestPlayer = Min(fClosestPlayer, fRange);  // this is maximum considered range
 
+    // Mental Mod: Sam switches to an enemy that came closer
+    if (OwnerIsMentalSam()) {
+      FLOAT fClosestEnemy;
+      CEntity *penEnemy = FindClosestEnemyForSam(fClosestEnemy);
+      if (penEnemy!=NULL && penEnemy!=penCurrentTarget && fClosestEnemy<fClosestPlayer &&
+          GetOwner()->SeeEntity(penEnemy, Cos(GetOwner()->m_fViewAngle/2.0f))) {
+        return penEnemy;
+      }
+      return NULL;
+    }
+    // Mental Mod: enemies switch to the computer-controlled Sam if he came closer
+    CEntity *penSam = GetMentalSam();
+    if (penSam!=NULL && penSam!=penCurrentTarget) {
+      FLOAT fDistance = 
+        (penSam->GetPlacement().pl_PositionVector-m_penOwner->GetPlacement().pl_PositionVector).Length();
+      if (fDistance<fClosestPlayer && GetOwner()->SeeEntity(penSam, Cos(GetOwner()->m_fViewAngle/2.0f))) {
+        fClosestPlayer = fDistance;
+        penClosestPlayer = penSam;
+      }
+    }
+
     // for all other players
     for (INDEX iPlayer=0; iPlayer<GetMaxPlayers(); iPlayer++) {
       CEntity *penPlayer = GetPlayerEntity(iPlayer);
@@ -279,6 +387,10 @@ functions:
     if( GetOwner()->m_bBlind || penCurrentTarget==NULL) {
       // don't even check
       return NULL;
+    }
+    // Mental Mod: Sam keeps his current target
+    if (OwnerIsMentalSam()) {
+      return penCurrentTarget;
     }
 
     // get allowed distance
