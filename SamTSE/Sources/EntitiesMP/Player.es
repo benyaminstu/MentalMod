@@ -361,7 +361,12 @@ FLOAT cht_fTranslationMultiplier = 1.0f;
 INDEX cht_bEnable     = 0;
 // Mental Mod settings (defined in PlayerView.es)
 extern INDEX mm_bMental;
-extern FLOAT mm_fOverheadDistance;   
+extern FLOAT mm_fOverheadDistance;
+// Mental Mod: free mouse cursor (screen position from -1 to +1, 0 = center)
+FLOAT mm_fCursorX = 0.0f;
+FLOAT mm_fCursorY = 0.0f;
+FLOAT mm_fCursorSpeed = 1.0f;   // console: mm_cursorspeed
+static FLOAT _fMentalAspect = 4.0f/3.0f;  // screen width/height, updated when drawing   
 
 // interface control
 static INDEX hud_bShowAll	    = TRUE; // used internaly in menu/console
@@ -507,6 +512,16 @@ DECL_DLL void ctl_ComposeActionPacket(const CPlayerCharacter &pc, CPlayerAction 
     return;
   }
 
+  // Mental Mod: the mouse moves a free cursor instead of turning the view
+  BOOL bMental = mm_bMental && penThis->CheatsEnabled();
+  if (bMental) {
+    const FLOAT fSpeed = mm_fCursorSpeed/45.0f;
+    mm_fCursorX = Clamp(mm_fCursorX - paAction.pa_aRotation(1)*fSpeed, -1.0f, 1.0f);
+    mm_fCursorY = Clamp(mm_fCursorY - paAction.pa_aRotation(2)*fSpeed*_fMentalAspect, -1.0f, 1.0f);
+    paAction.pa_aRotation     = ANGLE3D(0,0,0);
+    paAction.pa_aViewRotation = ANGLE3D(0,0,0);
+  }
+
   // accumulate local rotation
   penThis->m_aLocalRotation    +=paAction.pa_aRotation;
   penThis->m_aLocalViewRotation+=paAction.pa_aViewRotation;
@@ -525,6 +540,15 @@ DECL_DLL void ctl_ComposeActionPacket(const CPlayerCharacter &pc, CPlayerAction 
   if(pctlCurrent.bMoveRight || (pctlCurrent.bStrafe&&pctlCurrent.bTurnRight)) paAction.pa_vTranslation(1) += plr_fSpeedSide;
   if(pctlCurrent.bMoveUp       ) paAction.pa_vTranslation(2) += plr_fSpeedUp;
   if(pctlCurrent.bMoveDown     ) paAction.pa_vTranslation(2) -= plr_fSpeedUp;
+
+  // Mental Mod: move the map when the cursor touches a screen edge
+  if (bMental) {
+    const FLOAT fEdge = 0.97f;
+    if (mm_fCursorX >  fEdge) paAction.pa_vTranslation(1) += plr_fSpeedSide;
+    if (mm_fCursorX < -fEdge) paAction.pa_vTranslation(1) -= plr_fSpeedSide;
+    if (mm_fCursorY < -fEdge) paAction.pa_vTranslation(3) -= plr_fSpeedForward;
+    if (mm_fCursorY >  fEdge) paAction.pa_vTranslation(3) += plr_fSpeedBackward;
+  }
 
   const FLOAT fQuantum = _pTimer->TickQuantum;
   if(pctlCurrent.bTurnLeft  && !pctlCurrent.bStrafe) penThis->m_aLocalRotation(1) += ctl_fButtonRotationSpeedH*fQuantum;
@@ -801,6 +825,7 @@ void CPlayer_OnInitClass(void)
   _pShell->DeclareSymbol("persistent user FLOAT wpn_fRecoilFactorZ[17];", (void *) &wpn_fRecoilFactorZ);
 
   // cheats
+  _pShell->DeclareSymbol("persistent user FLOAT mm_cursorspeed;", (void *) &mm_fCursorSpeed);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -4591,6 +4616,10 @@ functions:
         mm_fOverheadDistance = Clamp(mm_fOverheadDistance-4.0f, 5.0f, 150.0f);
       }
       ulNewButtons &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV);
+      // Mental doesn't shoot (the mouse button will be used for commands later)
+      ulNewButtons      &= ~PLACT_FIRE;
+      ulReleasedButtons &= ~PLACT_FIRE;
+      ulButtonsNow      &= ~PLACT_FIRE;
     }
 
     // next weapon zooms out when in sniping mode
@@ -4870,6 +4899,10 @@ functions:
 
   // Get current entity that the player views from.
   CEntity *GetViewEntity(void) {
+    // Mental Mod: in Mental mode you have no body, so it's never drawn
+    if (mm_bMental && m_iViewState == PVT_3RDPERSONVIEW && CheatsEnabled()) {
+      return this;
+    }
     // player eyes
     if (m_iViewState == PVT_PLAYEREYES) {
       return this;
@@ -4933,6 +4966,24 @@ functions:
   }
 
   // Draw player interface on screen.
+  // Mental Mod: draw a green arrow cursor at the free cursor position
+  void RenderMentalCursor(CDrawPort *pdp)
+  {
+    const PIX pixW = pdp->GetWidth();
+    const PIX pixH = pdp->GetHeight();
+    if (pixW<=0 || pixH<=0) { return; }
+    _fMentalAspect = FLOAT(pixW)/FLOAT(pixH);
+    const PIX pixX = PIX((mm_fCursorX+1.0f)*0.5f*(pixW-1));
+    const PIX pixY = PIX((mm_fCursorY+1.0f)*0.5f*(pixH-1));
+    const PIX pixSize = ClampDn(PIX(pixH/30), (PIX)12);
+    // arrow body: a triangle made of lines (black outline, green inside)
+    for (PIX i=0; i<pixSize; i++) {
+      const PIX pixLen = i*2/3;
+      pdp->DrawLine(pixX-1, pixY+i, pixX+pixLen+2, pixY+i, C_BLACK|CT_OPAQUE);
+      pdp->DrawLine(pixX,   pixY+i, pixX+pixLen,   pixY+i, C_GREEN|CT_OPAQUE);
+    }
+  }
+
   void RenderHUD( CPerspectiveProjection3D &prProjection, CDrawPort *pdp,
                   FLOAT3D vViewerLightDirection, COLOR colViewerLight, COLOR colViewerAmbient,
                   BOOL bRenderWeapon, INDEX iEye)
@@ -4942,7 +4993,8 @@ functions:
     // render weapon models if needed
     // do not render weapon if sniping
     BOOL bRenderModels = _pShell->GetINDEX("gfx_bRenderModels");
-    if( hud_bShowWeapon && bRenderModels && !bSniping) {
+    BOOL bMentalHUD = mm_bMental && CheatsEnabled();
+    if( hud_bShowWeapon && bRenderModels && !bSniping && !bMentalHUD) {
       // render weapons only if view is from player eyes
       ((CPlayerWeapons&)*m_penWeapons).RenderWeaponModel(prProjection, pdp, 
        vViewerLightDirection, colViewerLight, colViewerAmbient, bRenderWeapon, iEye);
@@ -4972,7 +5024,10 @@ functions:
       // camera view
       plView = ((CPlayerView&)*m_pen3rdPersonView).GetPlacement();
     }
-    if (!bSniping) {
+    if (bMentalHUD) {
+      // Mental Mod: draw the mouse cursor instead of the crosshair
+      RenderMentalCursor(pdp);
+    } else if (!bSniping) {
 	  if (GetFlags()&ENF_ALIVE) // [SSE] Hide Crosshair If Dead
       {
 		((CPlayerWeapons&)*m_penWeapons).RenderCrosshair(prProjection, pdp, plView);
