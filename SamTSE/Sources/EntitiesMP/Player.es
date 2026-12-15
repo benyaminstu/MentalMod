@@ -388,30 +388,39 @@ static BOOL    _bMentalRayValid  = FALSE;
 struct MentalEnemy {
   INDEX me_iKey;
   const char *me_strName;
+  INDEX me_iCost;     // how much of Mental's budget it costs
 };
 static const MentalEnemy _ameMentalEnemies[] = {
-  { 1, "Gnaar" },                 //  0
-  { 1, "Big Gnaar" },             //  1
-  { 2, "Kleer" },                 //  2
-  { 3, "Beheaded Firecracker" },  //  3
-  { 3, "Beheaded Rocketeer" },    //  4
-  { 3, "Beheaded Bomber" },       //  5
-  { 3, "Beheaded Kamikaze" },     //  6
-  { 4, "Sirian Werebull" },       //  7
-  { 5, "Minor Biomechanoid" },    //  8
-  { 5, "Major Biomechanoid" },    //  9
-  { 6, "Juvenile Arachnoid" },    // 10
-  { 6, "Adult Arachnoid" },       // 11
-  { 7, "Scythian Harpy" },        // 12
-  { 7, "Marsh Hopper" },          // 13
-  { 7, "Chainsaw Freak" },        // 14
-  { 7, "Zumb'ul" },               // 15
-  { 8, "Reptiloid" },             // 16
-  { 8, "Reptiloid Highlander" },  // 17
-  { 8, "Reptiloid Demon" },       // 18
-  { 8, "Lava Golem" },            // 19
-  { 8, "Big Lava Golem" },        // 20
+  { 1, "Gnaar",                 10 },  //  0
+  { 1, "Big Gnaar",             25 },  //  1
+  { 2, "Kleer",                 30 },  //  2
+  { 3, "Beheaded Firecracker",  10 },  //  3
+  { 3, "Beheaded Rocketeer",    15 },  //  4
+  { 3, "Beheaded Bomber",       20 },  //  5
+  { 3, "Beheaded Kamikaze",     20 },  //  6
+  { 4, "Sirian Werebull",       50 },  //  7
+  { 5, "Minor Biomechanoid",    40 },  //  8
+  { 5, "Major Biomechanoid",   150 },  //  9
+  { 6, "Juvenile Arachnoid",    60 },  // 10
+  { 6, "Adult Arachnoid",      200 },  // 11
+  { 7, "Scythian Harpy",        25 },  // 12
+  { 7, "Marsh Hopper",          10 },  // 13
+  { 7, "Chainsaw Freak",        40 },  // 14
+  { 7, "Zumb'ul",               60 },  // 15
+  { 8, "Reptiloid",             60 },  // 16
+  { 8, "Reptiloid Highlander", 200 },  // 17
+  { 8, "Reptiloid Demon",      300 },  // 18
+  { 8, "Lava Golem",           120 },  // 19
+  { 8, "Big Lava Golem",       400 },  // 20
 };
+
+// Mental's budget: starts at mm_fBudgetStart, grows by mm_fBudgetRate per second, up to mm_fBudgetMax
+FLOAT mm_fBudget      = 100.0f;  // console: mm_budget (current points)
+FLOAT mm_fBudgetStart = 100.0f;  // console: mm_budgetstart
+FLOAT mm_fBudgetRate  = 10.0f;   // console: mm_budgetrate (points per second)
+FLOAT mm_fBudgetMax   = 1000.0f; // console: mm_budgetmax
+static INDEX _bMentalWasOn = FALSE;          // to give the start budget when Mental mode turns on
+static FLOAT _tmMentalNoMoney = -100.0f;     // when a spawn failed for lack of budget (for the red message)
 #define MM_ENEMY_COUNT INDEX(sizeof(_ameMentalEnemies)/sizeof(_ameMentalEnemies[0]))
 
 // choose the next enemy for a number key
@@ -893,6 +902,10 @@ void CPlayer_OnInitClass(void)
   _pShell->DeclareSymbol("persistent user FLOAT mm_cursorspeed;", (void *) &mm_fCursorSpeed);
   _pShell->DeclareSymbol("persistent user FLOAT mm_scrollspeed;", (void *) &mm_fScrollSpeed);
   _pShell->DeclareSymbol("persistent user FLOAT mm_movespeed;", (void *) &mm_fMoveSpeed);
+  _pShell->DeclareSymbol("user FLOAT mm_budget;", (void *) &mm_fBudget);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_budgetstart;", (void *) &mm_fBudgetStart);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_budgetrate;", (void *) &mm_fBudgetRate);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_budgetmax;", (void *) &mm_fBudgetMax);
   _pShell->DeclareSymbol("user INDEX cht_bGod;",       (void *) &cht_bGod);
   _pShell->DeclareSymbol("user INDEX cht_bFly;",       (void *) &cht_bFly);
   _pShell->DeclareSymbol("user INDEX cht_bGhost;",     (void *) &cht_bGhost);
@@ -3902,6 +3915,18 @@ functions:
       Cheats();
     }
 
+    // Mental Mod: the budget grows while Mental mode is on
+    if (!IsPredictor()) {
+      BOOL bMentalNow = mm_bMental && CheatsEnabled();
+      if (bMentalNow && !_bMentalWasOn) {
+        mm_fBudget = mm_fBudgetStart;
+      }
+      if (bMentalNow) {
+        mm_fBudget = Clamp(mm_fBudget + mm_fBudgetRate*_pTimer->TickQuantum, 0.0f, mm_fBudgetMax);
+      }
+      _bMentalWasOn = bMentalNow;
+    }
+
     // if teleporting to marker (this cheat is enabled in all versions)
     if (cht_iGoToMarker>0 && (GetFlags()&ENF_ALIVE)) {
       // rebirth player, and it will teleport
@@ -5068,6 +5093,12 @@ functions:
   void MentalSpawnEnemy(void)
   {
     if (!_bMentalRayValid) { return; }
+    // check the budget
+    const INDEX iCost = _ameMentalEnemies[mm_iEnemy].me_iCost;
+    if (mm_fBudget < iCost) {
+      _tmMentalNoMoney = _pTimer->CurrentTick();
+      return;
+    }
     // find the ground under the cursor (only walls and floors, not models)
     CCastRay crRay(this, _vMentalRayOrigin, _vMentalRayOrigin+_vMentalRayDir*2000.0f);
     crRay.cr_ttHitModels = CCastRay::TT_NONE;
@@ -5136,6 +5167,7 @@ functions:
       } break;
       default: { return; }
     }
+    mm_fBudget -= iCost;
     pen->Initialize();
   }
 
@@ -5174,8 +5206,28 @@ functions:
     pdp->SetTextScaling(fScale);
     CTString strEnemy;
     mm_iEnemy = Clamp(mm_iEnemy, (INDEX)0, MM_ENEMY_COUNT-1);
-    strEnemy.PrintF("%d  %s", _ameMentalEnemies[mm_iEnemy].me_iKey, _ameMentalEnemies[mm_iEnemy].me_strName);
-    pdp->PutText(strEnemy, pixX+pixSize, pixY+pixSize/2, C_GREEN|CT_OPAQUE);
+    const MentalEnemy &me = _ameMentalEnemies[mm_iEnemy];
+    strEnemy.PrintF("%d  %s  (%d)", me.me_iKey, me.me_strName, me.me_iCost);
+    // green if affordable, red if not
+    const COLOR colEnemy = (mm_fBudget>=me.me_iCost) ? (C_GREEN|CT_OPAQUE) : (C_RED|CT_OPAQUE);
+    pdp->PutText(strEnemy, pixX+pixSize, pixY+pixSize/2, colEnemy);
+
+    // budget at the top right, with a bar
+    CTString strBudget;
+    strBudget.PrintF("BUDGET  %d / %d   +%d/s", INDEX(mm_fBudget), INDEX(mm_fBudgetMax), INDEX(mm_fBudgetRate));
+    pdp->PutTextR(strBudget, pixW-PIX(10*fScale), PIX(10*fScale), C_GREEN|CT_OPAQUE);
+    const PIX pixBarW = PIX(200*fScale);
+    const PIX pixBarH = PIX(6*fScale)+1;
+    const PIX pixBarX = pixW-PIX(10*fScale)-pixBarW;
+    const PIX pixBarY = PIX(30*fScale);
+    const FLOAT fFill = (mm_fBudgetMax>0) ? Clamp(mm_fBudget/mm_fBudgetMax, 0.0f, 1.0f) : 0.0f;
+    pdp->Fill(pixBarX, pixBarY, pixBarW, pixBarH, C_BLACK|0x80);
+    pdp->Fill(pixBarX, pixBarY, PIX(pixBarW*fFill), pixBarH, C_GREEN|CT_OPAQUE);
+
+    // short red message after trying to spawn without enough budget
+    if (_pTimer->CurrentTick()-_tmMentalNoMoney < 1.5f) {
+      pdp->PutTextC("NOT ENOUGH BUDGET", pixW/2, pixH/3, C_RED|CT_OPAQUE);
+    }
     CTString strHelp = "MENTAL MODE   1-8: enemy (press again for more)   Left click: spawn   Wheel: zoom   Middle button: rotate";
     pdp->PutText(strHelp, PIX(10*fScale), pixH-PIX(24*fScale), C_GREEN|CT_OPAQUE);
   }
