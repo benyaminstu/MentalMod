@@ -271,7 +271,14 @@ functions:
     ((CBullet&)*penBullet).DestroyBullet();
   }
 
-  // Sam doesn't flinch much when hit
+  // Sam never stops to play a "hurt" animation (that froze him when many enemies hit him)
+  void ReceiveDamage(CEntity *penInflictor, enum DamageType dmtType,
+    FLOAT fDamageAmmount, const FLOAT3D &vHitPoint, const FLOAT3D &vDirection)
+  {
+    CEnemyBase::ReceiveDamage(penInflictor, dmtType, fDamageAmmount, vHitPoint, vDirection);
+    m_fDamageConfused = 100000.0f;
+  };
+
   INDEX AnimForDamage(FLOAT fDamage) {
     WoundSound();
     StartModelAnim(PLAYER_ANIM_STAND, 0);
@@ -474,6 +481,8 @@ procedures:
     m_fSenseRange = 40.0f;
     m_fViewAngle = 360.0f;
     m_tmGiveUp = 30.0f;
+    m_tmReflexMin = 0.0f;       // reacts instantly, no "surprised" pause
+    m_tmReflexMax = 0.0f;
 
     // health
     m_fMaxHealth = ClampDn(mm_fSamHealth, 1.0f);

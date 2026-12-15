@@ -595,7 +595,7 @@ DECL_DLL void ctl_ComposeActionPacket(const CPlayerCharacter &pc, CPlayerAction 
   }
 
   // Mental Mod: the mouse moves a free cursor instead of turning the view
-  BOOL bMental = mm_bMental && penThis->CheatsEnabled();
+  BOOL bMental = mm_bMental && penThis->MentalAllowed();
   if (bMental) {
     if (_pInput->GetButtonState(KID_MOUSE3)) {
       // holding the middle mouse button: left/right mouse movement rotates the map
@@ -3236,7 +3236,7 @@ functions:
     }
 
     // god mode -> no one can harm you
-    if( (cht_bGod || mm_bMental) && CheatsEnabled() ) { return; }
+    if( (cht_bGod && CheatsEnabled()) || (mm_bMental && MentalAllowed()) ) { return; }
 
     // if invulnerable, nothing can harm you except telefrag or abyss
     const TIME tmDelta = m_tmInvulnerability - _pTimer->CurrentTick();
@@ -3920,13 +3920,14 @@ functions:
     }
 
     // wanna cheat a bit?
-    if (CheatsEnabled()) {
+    // Mental Mod: Mental mode also works in a cooperative server game
+    if (CheatsEnabled() || (mm_bMental && MentalAllowed())) {
       Cheats();
     }
 
     // Mental Mod: the budget grows while Mental mode is on
     if (!IsPredictor()) {
-      BOOL bMentalNow = mm_bMental && CheatsEnabled();
+      BOOL bMentalNow = mm_bMental && MentalAllowed();
       if (bMentalNow && !_bMentalWasOn) {
         mm_fBudget = mm_fBudgetStart;
         MentalStartRound();
@@ -4265,7 +4266,7 @@ functions:
     // translation
     FLOAT3D vTranslation = paAction.pa_vTranslation;
     // Mental Mod: the commander moves faster than Sam
-    if (mm_bMental && CheatsEnabled()) {
+    if (mm_bMental && MentalAllowed()) {
       vTranslation *= Clamp(mm_fMoveSpeed, 1.0f, 20.0f);
       // move the map when the cursor touches a screen edge
       const FLOAT fEdge = 0.97f;
@@ -4363,7 +4364,7 @@ functions:
     if (!(GetPhysicsFlags()&EPF_TRANSLATEDBYGRAVITY)) {
       ANGLE3D aRotation = paAction.pa_aRotation;
       // Mental Mod: only turn left/right, never tilt, so the map view stays level
-      if (mm_bMental && CheatsEnabled()) {
+      if (mm_bMental && MentalAllowed()) {
         aRotation(2) = 0.0f;
         aRotation(3) = 0.0f;
       }
@@ -4734,7 +4735,7 @@ functions:
   void ButtonsActions( CPlayerAction &paAction)
   {
     // Mental Mod: in Mental mode the buttons are commands, not weapons
-    if (mm_bMental && CheatsEnabled()) {
+    if (mm_bMental && MentalAllowed()) {
       // mouse wheel zooms the camera
       if (ulNewButtons&PLACT_WEAPON_NEXT) {
         mm_fOverheadDistance = Clamp(mm_fOverheadDistance+4.0f, 5.0f, 150.0f);
@@ -4886,6 +4887,13 @@ functions:
       PlaySound(m_soSniperZoom, SOUND_SILENCE, SOF_3D);
       if(_pNetwork->IsPlayerLocal(this)) {IFeel_StopEffect("SniperZoom");}
     }
+  }
+
+  // Mental Mod: Mental mode works in single player and in cooperative games
+  BOOL MentalAllowed(void)
+  {
+    return (GetSP()->sp_ctMaxPlayers==1 || GetSP()->sp_bQuickTest || GetSP()->sp_bCooperative)
+      && m_penActionMarker==NULL && !_SE_DEMO;
   }
 
   // check if cheats can be active
@@ -5042,7 +5050,7 @@ functions:
   // Get current entity that the player views from.
   CEntity *GetViewEntity(void) {
     // Mental Mod: in Mental mode you have no body, so it's never drawn
-    if (mm_bMental && m_iViewState == PVT_3RDPERSONVIEW && CheatsEnabled()) {
+    if (mm_bMental && m_iViewState == PVT_3RDPERSONVIEW && MentalAllowed()) {
       return this;
     }
     // player eyes
@@ -5349,7 +5357,7 @@ functions:
     // render weapon models if needed
     // do not render weapon if sniping
     BOOL bRenderModels = _pShell->GetINDEX("gfx_bRenderModels");
-    BOOL bMentalHUD = mm_bMental && CheatsEnabled();
+    BOOL bMentalHUD = mm_bMental && MentalAllowed();
     if( hud_bShowWeapon && bRenderModels && !bSniping && !bMentalHUD) {
       // render weapons only if view is from player eyes
       ((CPlayerWeapons&)*m_penWeapons).RenderWeaponModel(prProjection, pdp, 
@@ -5448,7 +5456,7 @@ functions:
         bSnooping = TRUE;
       }
       // Mental Mod: Sam's HUD (health, ammo, score) is hidden in Mental mode
-      if (!(mm_bMental && CheatsEnabled())) {
+      if (!(mm_bMental && MentalAllowed())) {
         DrawHUD( penHUDPlayer, pdp, bSnooping, penHUDOwner);
       }
     }

@@ -339,7 +339,8 @@ functions:
     if (OwnerIsMentalSam()) {
       FLOAT fClosestEnemy;
       CEntity *penEnemy = FindClosestEnemyForSam(fClosestEnemy);
-      if (penEnemy!=NULL && penEnemy!=penCurrentTarget && fClosestEnemy<fClosestPlayer &&
+      // only switch if the new one is much closer, so Sam doesn't keep changing his mind
+      if (penEnemy!=NULL && penEnemy!=penCurrentTarget && fClosestEnemy<fClosestPlayer*0.6f &&
           GetOwner()->SeeEntity(penEnemy, Cos(GetOwner()->m_fViewAngle/2.0f))) {
         return penEnemy;
       }
