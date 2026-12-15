@@ -1,5 +1,5 @@
 # Builds Serious Sam Classic: The Second Encounter (open-source engine) for Windows x64
-# and uploads the ready-to-use Bin folder as a downloadable artifact.
+# and publishes the ready-to-use files as the "latest" release (a public download link).
 
 name: Build Mental Mod (Windows)
 
@@ -7,6 +7,15 @@ on:
   push:
     branches: [ "main" ]
   workflow_dispatch:   # adds a "Run workflow" button in the Actions tab
+
+# a new commit cancels a build that is still running, so only the newest one finishes
+concurrency:
+  group: mental-build
+  cancel-in-progress: true
+
+# allows the build to create the "latest" release
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -59,3 +68,14 @@ jobs:
         with:
           name: MentalMod-win64
           path: out
+
+      - name: Publish as the "latest" release
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          7z a ..\MentalMod-win64.zip SamTSE
+          cd ..
+          gh release delete latest --yes --cleanup-tag
+          gh release create latest MentalMod-win64.zip --target ${{ github.sha }} --title "Mental Mod - latest build" --notes "Built from commit ${{ github.sha }}"
