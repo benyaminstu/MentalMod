@@ -38,17 +38,22 @@ event EViewInit {
 
 %{
 
-// ---- Mental Mod: overhead (strategy) camera settings ----
-// They can be changed from the in-game console (~ key), e.g.  mm_fOverheadDistance = 30
+// ---- Mental Mod settings ----
+// Change them in the in-game console (~ key) with simple words:
+//   mental      -> turn Mental mode on/off
+//   zoom 40     -> camera distance
+//   angle 90    -> how steeply the camera looks down (90 = straight down)
+INDEX mm_bMental            = FALSE;  // Mental mode: you are a flying, invisible commander
 INDEX mm_bOverhead          = TRUE;   // 1 = the 3rd person key (H) gives the overhead view
-FLOAT mm_fOverheadDistance  = 20.0f;  // how far the camera is from Sam
-FLOAT mm_fOverheadPitch     = 60.0f;  // how steeply it looks down (90 = straight down)
+FLOAT mm_fOverheadDistance  = 20.0f;  // how far the camera is from you
+FLOAT mm_fOverheadPitch     = 60.0f;  // how steeply it looks down
 
 void CPlayerView_OnInitClass(void)
 {
-  _pShell->DeclareSymbol("persistent user INDEX mm_bOverhead;",         (void *) &mm_bOverhead);
-  _pShell->DeclareSymbol("persistent user FLOAT mm_fOverheadDistance;", (void *) &mm_fOverheadDistance);
-  _pShell->DeclareSymbol("persistent user FLOAT mm_fOverheadPitch;",    (void *) &mm_fOverheadPitch);
+  _pShell->DeclareSymbol("user INDEX mm_mental;",             (void *) &mm_bMental);
+  _pShell->DeclareSymbol("persistent user INDEX mm_overhead;", (void *) &mm_bOverhead);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_zoom;",     (void *) &mm_fOverheadDistance);
+  _pShell->DeclareSymbol("persistent user FLOAT mm_angle;",    (void *) &mm_fOverheadPitch);
 }
 
 void CPlayerView_Precache(void)
@@ -118,8 +123,8 @@ functions:
     CPlacement3D pl = ((CPlayerEntity&) *m_penOwner).en_plViewpoint;
     BOOL bFollowCrossHair = TRUE;
 
-    if (m_iViewType == VT_3RDPERSONVIEW && mm_bOverhead) {
-      // Mental Mod: overhead camera - high above and behind Sam, looking down
+    if (m_iViewType == VT_3RDPERSONVIEW && (mm_bOverhead || mm_bMental)) {
+      // Mental Mod: overhead camera - high above and behind you, looking down
       pl.pl_OrientationAngle(1) = 0.0f;                                   // face where Sam's body faces
       pl.pl_OrientationAngle(2) = -Clamp(mm_fOverheadPitch, 10.0f, 90.0f); // look down
       fDistance = Clamp(mm_fOverheadDistance, 3.0f, 200.0f);

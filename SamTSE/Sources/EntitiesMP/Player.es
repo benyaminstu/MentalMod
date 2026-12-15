@@ -358,7 +358,10 @@ INDEX cht_bFly        = FALSE;
 INDEX cht_bGhost      = FALSE;
 INDEX cht_bInvisible  = FALSE;
 FLOAT cht_fTranslationMultiplier = 1.0f;
-INDEX cht_bEnable     = 0;   
+INDEX cht_bEnable     = 0;
+// Mental Mod settings (defined in PlayerView.es)
+extern INDEX mm_bMental;
+extern FLOAT mm_fOverheadDistance;   
 
 // interface control
 static INDEX hud_bShowAll	    = TRUE; // used internaly in menu/console
@@ -3104,7 +3107,7 @@ functions:
     }
 
     // god mode -> no one can harm you
-    if( cht_bGod && CheatsEnabled() ) { return; }
+    if( (cht_bGod || mm_bMental) && CheatsEnabled() ) { return; }
 
     // if invulnerable, nothing can harm you except telefrag or abyss
     const TIME tmDelta = m_tmInvulnerability - _pTimer->CurrentTick();
@@ -4110,6 +4113,10 @@ functions:
   {
     // translation
     FLOAT3D vTranslation = paAction.pa_vTranslation;
+    // Mental Mod: the commander moves faster than Sam
+    if (mm_bMental && CheatsEnabled()) {
+      vTranslation *= 3.0f;
+    }
     // turbo speed cheat
     if (cht_fTranslationMultiplier && CheatsEnabled()) { 
       vTranslation *= cht_fTranslationMultiplier;
@@ -4196,7 +4203,13 @@ functions:
 
     // flying mode - rotate whole player
     if (!(GetPhysicsFlags()&EPF_TRANSLATEDBYGRAVITY)) {
-      SetDesiredRotation(paAction.pa_aRotation);
+      ANGLE3D aRotation = paAction.pa_aRotation;
+      // Mental Mod: only turn left/right, never tilt, so the map view stays level
+      if (mm_bMental && CheatsEnabled()) {
+        aRotation(2) = 0.0f;
+        aRotation(3) = 0.0f;
+      }
+      SetDesiredRotation(aRotation);
       StartModelAnim(PLAYER_ANIM_STAND, AOF_LOOPING|AOF_NORESTART);
       SetDesiredTranslation(vTranslation);
     // normal mode
@@ -4569,6 +4582,17 @@ functions:
       ((CPlayerWeapons&)*m_penWeapons).SendEvent(eSelect);
     }
 
+    // Mental Mod: next/previous weapon (mouse wheel) zooms the camera instead
+    if (mm_bMental && CheatsEnabled()) {
+      if (ulNewButtons&PLACT_WEAPON_NEXT) {
+        mm_fOverheadDistance = Clamp(mm_fOverheadDistance+4.0f, 5.0f, 150.0f);
+      }
+      if (ulNewButtons&PLACT_WEAPON_PREV) {
+        mm_fOverheadDistance = Clamp(mm_fOverheadDistance-4.0f, 5.0f, 150.0f);
+      }
+      ulNewButtons &= ~(PLACT_WEAPON_NEXT|PLACT_WEAPON_PREV);
+    }
+
     // next weapon zooms out when in sniping mode
     if(ulNewButtons&PLACT_WEAPON_NEXT) {
       if(((CPlayerWeapons&)*m_penWeapons).m_bSniping) {
@@ -4702,7 +4726,13 @@ functions:
   // Cheats
   void Cheats(void)
   {
-    BOOL bFlyOn = cht_bFly || cht_bGhost;
+    // Mental Mod: Mental mode = fly + ghost + invisible, with the overhead camera
+    BOOL bMental = mm_bMental;
+    if (bMental && m_iViewState == PVT_PLAYEREYES && (GetFlags()&ENF_ALIVE)) {
+      ChangePlayerView();
+    }
+
+    BOOL bFlyOn = cht_bFly || cht_bGhost || bMental;
     // fly mode
     BOOL bIsFlying = !(GetPhysicsFlags() & EPF_TRANSLATEDBYGRAVITY);
     if (bFlyOn && !bIsFlying) {
@@ -4715,15 +4745,16 @@ functions:
 
     // ghost mode
     BOOL bIsGhost = !(GetCollisionFlags() & ((ECBI_BRUSH|ECBI_MODEL)<<ECB_TEST));
-    if (cht_bGhost && !bIsGhost) {
+    BOOL bGhostOn = cht_bGhost || bMental;
+    if (bGhostOn && !bIsGhost) {
       SetCollisionFlags(GetCollisionFlags() & ~((ECBI_BRUSH|ECBI_MODEL)<<ECB_TEST));
-    } else if (!cht_bGhost && bIsGhost) {
+    } else if (!bGhostOn && bIsGhost) {
       SetCollisionFlags(GetCollisionFlags() | ((ECBI_BRUSH|ECBI_MODEL)<<ECB_TEST));
     }
 
     // invisible mode
     const TIME tmDelta = m_tmInvisibility - _pTimer->CurrentTick();
-    if (cht_bInvisible || tmDelta>0) {
+    if (cht_bInvisible || bMental || tmDelta>0) {
       SetFlags(GetFlags() | ENF_INVISIBLE);
     } else {
       SetFlags(GetFlags() & ~ENF_INVISIBLE);
