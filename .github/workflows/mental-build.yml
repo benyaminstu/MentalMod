@@ -50,6 +50,8 @@ jobs:
           copy SamTSE\Bin\*.exe out\SamTSE\Bin
           copy SamTSE\SE1_10b.gro out\SamTSE
           copy SamTSE\ModEXT.txt out\SamTSE
+          for %%F in (Controls Data Demos Mods Players SaveGame Scripts Temp VirtualTrees) do xcopy /E /I /Y SamTSE\%%F out\SamTSE\%%F
+          del /Q out\SamTSE\Mods\XPLUS*
           dir /s out
 
       - name: Upload the result
